@@ -709,10 +709,7 @@
           const p = decodeURIComponent(parsed.pathname).replace(/^\/+/, "");
           const cands = [p];
           if (p.startsWith("workspace/")) cands.push(p.slice("workspace/".length));
-          if (__VFS_BASE_DIR__) {
-            if (!p.startsWith(__VFS_BASE_DIR__ + "/")) cands.push(__VFS_BASE_DIR__ + "/" + p);
-            else cands.push(p.slice(__VFS_BASE_DIR__.length + 1));
-          }
+          if (__VFS_BASE_DIR__ && !p.startsWith(__VFS_BASE_DIR__ + "/")) cands.push(__VFS_BASE_DIR__ + "/" + p);
           for (const k of cands) {
             if (Object.hasOwn(__VFS_FILES__, k)) return { key: k, entry: __VFS_FILES__[k], url: parsed.href };
           }
@@ -887,8 +884,7 @@
                 try { Object.defineProperty(res, "url", { value: hit.url }); } catch {}
                 return res;
               }
-              const vfsCount = Object.keys(__VFS_FILES__).length;
-              sendLog("NET_WARN", [method + " " + rawUrl + " -> 404 Not Found (VFS miss: '" + hit.key + "', mounted=" + vfsCount + ")"]);
+              sendLog("NET_WARN", [method + " " + rawUrl + " -> 404 Not Found (VFS)"]);
               return new Response("Not Found", { status: 404, statusText: "Not Found" });
             }
             const shortUrl = rawUrl.startsWith("data:") ? rawUrl.slice(0, 48) + "..." : rawUrl;
@@ -2830,10 +2826,8 @@ while True:
 
         const isDir = rel.endsWith("/")
           || a.classList.contains("folder")
-          || /(?:^|\b|_|-)(?:dir|directory|folder)(?:\b|_|-|$)/i.test(a.className || "")
-          || /^(?:dir|directory|folder)$/i.test(a.getAttribute("data-type") || "")
-          || a.textContent.trim().endsWith("/")
-          || Boolean(a.querySelector("svg.octicon-file-directory, .fa-folder, .folder-icon"));
+          || /\b(?:dir|folder)\b/i.test(a.className || "")
+          || a.textContent.trim().endsWith("/");
 
         const normHref = isDir ? resolved.href.replace(/\/+$/, "") : resolved.href;
         if (seenUrls.has(normHref)) continue;
@@ -3014,22 +3008,11 @@ while True:
 
     function extractManifestPaths(text = "") {
       const out = new Set();
-      const re = /(['"`])((?:\.\.?\/|\/)?[a-zA-Z0-9_.\-/]+\.(?:py|pyi|css|js|mjs|ts|tsx|jsx|json|txt|md|svg|png|jpe?g|webp|gif|ico|woff2?|ttf|wasm|mp3|wav|ogg|html?|toml|ya?ml))\1/gi;
+      const re = /(['"`])((?:\.\/)?[a-zA-Z0-9_.\-/]+\.(?:py|pyi|css|js|mjs|ts|tsx|jsx|json|txt|md|svg|png|jpe?g|webp|wasm|html?|toml|ya?ml))\1/gi;
       let m;
       while ((m = re.exec(text)) !== null) {
         const p = FSUtils.sanitizePath(m[2]);
-        if (p && !/^(?:https?:|data:|blob:)/i.test(m[2])) out.add(p);
-      }
-      return [...out];
-    }
-
-    function extractRelativeJsImports(text = "") {
-      const out = new Set();
-      const staticRe = /^\s*(?:import|export)\s+(?:[^'"]*?\s+from\s+)?(['"`])(\.\.?\/[^'"`]+)\1/gm;
-      const dynRe = /\bimport\s*\(\s*(['"`])(\.\.?\/[^'"`]+)\1\s*\)/g;
-      for (const re of [staticRe, dynRe]) {
-        let m;
-        while ((m = re.exec(text)) !== null) out.add(FSUtils.splitQuery(m[2]).cleanPath);
+        if (p && !p.startsWith("http")) out.add(p);
       }
       return [...out];
     }
@@ -3094,102 +3077,56 @@ while True:
       );
 
       if (fetched.length === 1 && FSUtils.isHtml(fetched[0].name) && !project.url?.startsWith("data:")) {
-        const htmlName = fetched[0].name;
-        const htmlDir = FSUtils.getDir(htmlName);
-        const toWorkspaceName = (relRef) => {
-          const clean = FSUtils.sanitizePath(FSUtils.splitQuery(relRef).cleanPath);
-          if (!clean) return "";
-          return htmlDir && htmlDir !== "." ? FSUtils.sanitizePath(`${htmlDir}/${clean}`) : clean;
-        };
-
         const htmlContent = FSUtils.toStr(fetched[0].content);
         const doc = new DOMParser().parseFromString(htmlContent, "text/html");
         const base = new URL(targetUrls[0], window.location.href);
-        const htmlDirUrl = new URL(".", base).href;
         const existing = new Set(fetched.map((f) => f.name));
+        const linked = [];
+        for (const el of doc.querySelectorAll("script[src], link[rel~='stylesheet'][href]")) {
+          const ref = el.getAttribute("src") || el.getAttribute("href");
+          if (!ref || /^(?:https?:|data:|blob:|\/\/)/i.test(ref)) continue;
+          const relName = FSUtils.sanitizePath(FSUtils.splitQuery(ref).cleanPath);
+          if (relName && !existing.has(relName)) {
+            existing.add(relName);
+            linked.push({ relName, url: new URL(ref, base).href });
+          }
+        }
+        const extras = (await Promise.all(
+          linked.map(async ({ relName, url }) => {
+            try {
+              const content = await fetchRawUrl(url, FSUtils.TEXT_EXTS.test(relName));
+              return { name: relName, content };
+            } catch {
+              return null;
+            }
+          })
+        )).filter(Boolean);
+        fetched.push(...extras);
 
-        // 1. Try directory listing on the HTML file's folder first
-        const dirUrls = await collectAllFilesInProjectDir(htmlDirUrl.replace(/\/+$/, ""), new Set()).catch(() => []);
-        if (dirUrls.length) {
-          const dirLoaded = (await Promise.all(
-            dirUrls.map(async (u) => {
+        const manifestCandidates = new Set();
+        for (const extra of extras) {
+          if (/(?:manifest|boot)\.(?:[jt]s|json)$/i.test(extra.name)) {
+            for (const p of extractManifestPaths(FSUtils.toStr(extra.content))) {
+              if (!existing.has(p)) {
+                existing.add(p);
+                manifestCandidates.add(p);
+              }
+            }
+          }
+        }
+        if (manifestCandidates.size) {
+          const manifestExtras = await Promise.all(
+            [...manifestCandidates].map(async (relName) => {
               try {
-                const abs = new URL(u, window.location.href).href;
-                if (!abs.startsWith(htmlDirUrl)) return null;
-                const relRef = decodeURIComponent(abs.slice(htmlDirUrl.length));
-                const wsName = toWorkspaceName(relRef);
-                if (!wsName || existing.has(wsName)) return null;
-                existing.add(wsName);
-                const content = await fetchRawUrl(abs, FSUtils.TEXT_EXTS.test(wsName));
-                return { name: wsName, content };
+                const url = new URL(relName, base).href;
+                const content = await fetchRawUrl(url, FSUtils.TEXT_EXTS.test(relName));
+                return { name: relName, content };
               } catch {
                 return null;
               }
             })
-          )).filter(Boolean);
-          fetched.push(...dirLoaded);
-        }
-
-        // 2. Follow <script src>, <link href>, relative JS imports, and manifest/boot asset paths
-        const tryFetchRel = async (wsName, rawRelUrl) => {
-          if (!wsName || existing.has(wsName)) return null;
-          existing.add(wsName);
-          try {
-            const absUrl = new URL(rawRelUrl, base).href;
-            const content = await fetchRawUrl(absUrl, FSUtils.TEXT_EXTS.test(wsName));
-            return { name: wsName, content };
-          } catch {
-            return null;
-          }
-        };
-
-        const initialLinked = [];
-        for (const el of doc.querySelectorAll("script[src], link[rel~='stylesheet'][href]")) {
-          const ref = el.getAttribute("src") || el.getAttribute("href");
-          if (!ref || /^(?:https?:|data:|blob:|\/\/)/i.test(ref)) continue;
-          const cleanRef = FSUtils.splitQuery(ref).cleanPath;
-          initialLinked.push({ wsName: toWorkspaceName(cleanRef), rawRelUrl: cleanRef });
-        }
-
-        const queue = (await Promise.all(initialLinked.map((x) => tryFetchRel(x.wsName, x.rawRelUrl)))).filter(Boolean);
-        fetched.push(...queue);
-
-        const scannedForManifest = new Set();
-        while (queue.length) {
-          const item = queue.shift();
-          if (scannedForManifest.has(item.name)) continue;
-          scannedForManifest.add(item.name);
-
-          const text = FSUtils.toStr(item.content);
-          const pending = [];
-
-          if (FSUtils.isTsOrJs(item.name)) {
-            const itemDir = FSUtils.getDir(item.name);
-            for (const relImp of extractRelativeJsImports(text)) {
-              const resolvedWs = FSUtils.sanitizePath(itemDir === "." ? relImp : FSUtils.joinPath(itemDir, relImp));
-              const relToHtml = htmlDir && htmlDir !== "." && resolvedWs.startsWith(htmlDir + "/")
-                ? resolvedWs.slice(htmlDir.length + 1)
-                : resolvedWs;
-              if (resolvedWs && !existing.has(resolvedWs)) {
-                pending.push({ wsName: resolvedWs, rawRelUrl: relToHtml });
-              }
-            }
-          }
-
-          if (/(?:manifest|boot)\.(?:[jt]s|json)$/i.test(item.name) || /\b(?:workspace|pyodide_hooks)\b/i.test(text)) {
-            for (const p of extractManifestPaths(text)) {
-              const wsName = toWorkspaceName(p);
-              if (wsName && !existing.has(wsName)) {
-                pending.push({ wsName, rawRelUrl: p });
-              }
-            }
-          }
-
-          if (pending.length) {
-            const loaded = (await Promise.all(pending.map((x) => tryFetchRel(x.wsName, x.rawRelUrl)))).filter(Boolean);
-            fetched.push(...loaded);
-            queue.push(...loaded);
-          }
+          );
+          fetched.push(...manifestExtras.filter(Boolean));
         }
       }
 
