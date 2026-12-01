@@ -380,7 +380,7 @@
   })();
   //#endregion
 
-  //#region 5: TypeScriptAndBundlerModule
+//#region 5: TypeScriptAndBundlerModule
   const Bundler = (() => {
     let esbuildInit = null;
 
@@ -488,14 +488,14 @@
             out += ch;
             if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
             if (ch === "$" && nx === "{") { out += "{"; i += 2; stack.push("tpl"); mode = "code"; continue; }
-            if (ch === "`") mode = "code";
+            if (ch === "\x60") mode = "code";
             i++; continue;
           }
           if (ch === "/" && nx === "/") { out += "//"; i += 2; mode = "sl"; continue; }
           if (ch === "/" && nx === "*") { out += "/*"; i += 2; mode = "ml"; continue; }
           if (ch === "'") { out += ch; i++; mode = "sq"; continue; }
           if (ch === '"') { out += ch; i++; mode = "dq"; continue; }
-          if (ch === "`") { out += ch; i++; mode = "tpl"; continue; }
+          if (ch === "\x60") { out += ch; i++; mode = "tpl"; continue; }
           if (ch === "{" && stack.length) { stack.push("brace"); out += ch; i++; continue; }
           if (ch === "}" && stack.length) { const top = stack.pop(); out += ch; i++; if (top === "tpl") mode = "tpl"; continue; }
           if (code.startsWith("import", i) && !isIdent(code[i - 1])) {
