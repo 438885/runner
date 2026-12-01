@@ -36,8 +36,8 @@
 
   //#region 2: DOMAndStylesManager
   const DOM = (() => {
-    const SANDBOX_ATTR = "allow-scripts allow-modals allow-forms allow-popups allow-same-origin allow-pointer-lock";
-    
+    const SANDBOX_ATTR = "allow-scripts allow-modals allow-forms allow-pointer-lock allow-popups allow-same-origin";
+
     const twStyle = document.createElement("style");
     twStyle.setAttribute("type", "text/tailwindcss");
     twStyle.textContent = `@import "tailwindcss";`;
@@ -250,8 +250,8 @@
 
   //#region 4: FileSystemAndPathUtilities
   const FSUtils = (() => {
-    const IGNORED = /(?:^|\/)(?:node_modules|\.git|dist|build|\.next|coverage|out|\.vscode|\.idea|__pycache__|__MACOSX|\.venv|venv|\.pytest_cache|\.mypy_cache)\//i;
-    const TEXT_EXTS = /\.(?:py|pyi|txt|csv|json|html?|xml|md|sql|toml|ya?ml|ini|cfg|glsl|vert|frag|wgsl|env|lock|[jt]sx?|mjs|cjs|qjs|css|svg)$/i;
+    const IGNORED = /(?:^|\/)(?:node_modules|\.git|dist|build|\.next|coverage|out|\.vscode|__pycache__|__MACOSX)\//i;
+    const TEXT_EXTS = /\.(?:py|pyi|txt|csv|json|html?|xml|md|sql|toml|ya?ml|ini|cfg|glsl|wgsl|vert|frag|[jt]sx?|mjs|cjs|qjs|css|svg)$/i;
     const RUNNABLE_EXTS = /\.(?:py|html?|[jt]sx?|mjs|cjs|zip)$/i;
     const EXTS = ["", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".json", ".css", "/index.tsx", "/index.ts", "/index.jsx", "/index.js"];
     const MIME = {
@@ -260,33 +260,20 @@
       otf: "font/otf", wasm: "application/wasm", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg",
       mp4: "video/mp4", webm: "video/webm"
     };
-    const ALL_MIME = {
-      ...MIME,
-      css: "text/css; charset=utf-8",
+    const TEXT_MIME = {
       js: "application/javascript; charset=utf-8",
       mjs: "application/javascript; charset=utf-8",
       cjs: "application/javascript; charset=utf-8",
-      ts: "text/typescript; charset=utf-8",
-      tsx: "text/typescript; charset=utf-8",
-      jsx: "text/javascript; charset=utf-8",
-      json: "application/json; charset=utf-8",
+      css: "text/css; charset=utf-8",
       html: "text/html; charset=utf-8",
       htm: "text/html; charset=utf-8",
-      svg: "image/svg+xml; charset=utf-8",
+      json: "application/json; charset=utf-8",
       py: "text/x-python; charset=utf-8",
-      pyi: "text/x-python; charset=utf-8",
-      txt: "text/plain; charset=utf-8",
+      svg: "image/svg+xml; charset=utf-8",
+      xml: "application/xml; charset=utf-8",
       md: "text/markdown; charset=utf-8",
       csv: "text/csv; charset=utf-8",
-      xml: "application/xml; charset=utf-8",
-      toml: "application/toml; charset=utf-8",
-      yaml: "text/yaml; charset=utf-8",
-      yml: "text/yaml; charset=utf-8"
-    };
-
-    const getMime = (path = "") => {
-      const ext = path.split(".").pop()?.toLowerCase() ?? "";
-      return ALL_MIME[ext] || "application/octet-stream";
+      txt: "text/plain; charset=utf-8"
     };
 
     const isPy = (n = "") => /\.py$/i.test(n);
@@ -295,6 +282,12 @@
     const isZip = (n = "") => /\.zip$/i.test(n);
     const isRunnable = (n = "") => RUNNABLE_EXTS.test(n);
     const toStr = (c) => (typeof c === "string" ? c : new TextDecoder().decode(c));
+    const safeJson = (v) => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+
+    const getMime = (name = "") => {
+      const ext = name.split(".").pop()?.toLowerCase() || "";
+      return MIME[ext] || TEXT_MIME[ext] || "application/octet-stream";
+    };
 
     const detectLangLabel = (name = "") => {
       const n = name.toLowerCase();
@@ -368,33 +361,21 @@
 
     const isReactProj = (files) =>
       Object.keys(files).some((p) => /\.[jt]sx$/i.test(p)) ||
-      Object.values(files).some((c) => typeof c === "string" && /(?:["']react["']|React\.|react\/)/.test(c));
+      Object.entries(files).some(([p, c]) =>
+        /\.(?:[jt]s|mjs|cjs|html?)$/i.test(p) &&
+        typeof c === "string" &&
+        /(?:["']react["']|React\.|react\/)/.test(c)
+      );
 
     const stripRoot = (paths) => {
       const seg = paths[0]?.includes("/") ? paths[0].split("/")[0] + "/" : "";
       return seg && paths.every((p) => p.startsWith(seg)) ? seg : "";
     };
 
-    const safeJson = (v) => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
-
-    const buildVfsPayload = (files = []) => {
-      const out = {};
-      for (const f of files) {
-        const name = sanitizePath(f.name);
-        if (!name) continue;
-        if (typeof f.content === "string") {
-          out[name] = { t: 1, d: f.content, m: getMime(name) };
-        } else {
-          const u8 = f.content instanceof Uint8Array ? f.content : new Uint8Array(f.content || 0);
-          out[name] = { t: 0, d: toB64(u8), m: getMime(name) };
-        }
-      }
-      return out;
-    };
-
     return {
-      TEXT_EXTS, MIME, ALL_MIME, getMime, isPy, isHtml, isTsOrJs, isZip, isRunnable, detectLangLabel, toStr, sanitizePath, toB64,
-      toBase64, normPath, joinPath, splitQuery, getDir, resolvePath, findFile, toFileMap, isReactProj, stripRoot, safeJson, buildVfsPayload
+      TEXT_EXTS, MIME, isPy, isHtml, isTsOrJs, isZip, isRunnable, detectLangLabel, toStr, safeJson, getMime,
+      sanitizePath, toB64, toBase64, normPath, joinPath, splitQuery, getDir, resolvePath, findFile, toFileMap,
+      isReactProj, stripRoot
     };
   })();
   //#endregion
@@ -407,69 +388,216 @@
     const SHIM_RX = 'const R=globalThis.React||(typeof window<"u"&&window.React)||{};export const Fragment=R.Fragment,jsx=(t,p,k)=>(globalThis.React||R).createElement(t,k!==undefined?{...p,key:k}:p),jsxs=jsx,jsxDEV=jsx;';
     const SHIM_RD = 'const RD=globalThis.ReactDOM||(typeof window<"u"&&window.ReactDOM)||{};export default RD;export const createRoot=(...a)=>RD.createRoot(...a),hydrateRoot=(...a)=>RD.hydrateRoot(...a),render=(...a)=>RD.render(...a),{hydrate,createPortal,findDOMNode,unmountComponentAtNode,flushSync,unstable_batchedUpdates,version}=RD;';
 
-    const replaceImportMetaUrlsOutsideStrings = (code, virtualUrlLiteral) => {
-      if (!code.includes("import.meta.url")) return code;
-      let out = "", i = 0, n = code.length;
-      while (i < n) {
-        const ch = code[i];
-        if (ch === "'" || ch === '"' || ch === "`") {
-          const q = ch;
-          let j = i + 1;
-          while (j < n) {
-            if (code[j] === "\\") { j += 2; continue; }
-            if (q === "`" && code[j] === "$" && code[j + 1] === "{") {
-              out += code.slice(i, j + 2);
-              i = j + 2;
-              let depth = 1;
-              while (i < n && depth > 0) {
-                if (code[i] === "{") depth++;
-                else if (code[i] === "}") depth--;
-                else if (code.startsWith("import.meta.url", i)) {
-                  out += virtualUrlLiteral;
-                  i += 15;
-                  continue;
-                }
-                out += code[i++];
-              }
-              j = i;
-              continue;
-            }
-            if (code[j] === q) { j++; break; }
-            j++;
-          }
-          out += code.slice(i, j);
-          i = j;
-        } else if (code[i] === "/" && code[i + 1] === "/") {
-          const end = code.indexOf("\n", i);
-          const j = end === -1 ? n : end + 1;
-          out += code.slice(i, j);
-          i = j;
-        } else if (code[i] === "/" && code[i + 1] === "*") {
-          const end = code.indexOf("*/", i + 2);
-          const j = end === -1 ? n : end + 2;
-          out += code.slice(i, j);
-          i = j;
-        } else if (code.startsWith("import.meta.url", i) && !/[a-zA-Z0-9_$]/.test(code[i - 1] || "") && !/[a-zA-Z0-9_$]/.test(code[i + 15] || "")) {
-          out += virtualUrlLiteral;
-          i += 15;
-        } else {
-          out += ch;
-          i++;
+    // Shared VFS bridge injected into sandboxed iframes and standalone HTML exports
+    const VFS_BRIDGE_SCRIPT = String.raw`
+      const __vfsFiles = new Map();
+      const __vfsJsUrls = new Map();
+      const __vfsMime = {
+        js: "application/javascript; charset=utf-8",
+        mjs: "application/javascript; charset=utf-8",
+        cjs: "application/javascript; charset=utf-8",
+        css: "text/css; charset=utf-8",
+        html: "text/html; charset=utf-8",
+        htm: "text/html; charset=utf-8",
+        json: "application/json; charset=utf-8",
+        py: "text/x-python; charset=utf-8",
+        svg: "image/svg+xml; charset=utf-8",
+        xml: "application/xml; charset=utf-8",
+        md: "text/markdown; charset=utf-8",
+        csv: "text/csv; charset=utf-8",
+        txt: "text/plain; charset=utf-8",
+        png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+        ico: "image/x-icon", avif: "image/avif", woff: "font/woff", woff2: "font/woff2", ttf: "font/ttf",
+        otf: "font/otf", wasm: "application/wasm", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg",
+        mp4: "video/mp4", webm: "video/webm"
+      };
+      const __vfsGuessMime = (p = "") => __vfsMime[p.split(".").pop()?.toLowerCase() || ""] || "application/octet-stream";
+      const __vfsNormRel = (p = "") => {
+        const out = [];
+        for (const seg of String(p).split("/")) {
+          if (!seg || seg === ".") continue;
+          if (seg === "..") out.pop();
+          else out.push(seg);
         }
+        return out.join("/");
+      };
+      const __vfsResolveKey = (rawInput, map) => {
+        if (!rawInput || !map || !map.size) return null;
+        let s = String(rawInput).trim();
+        if (/^(?:data:|blob:)/i.test(s)) return null;
+        const qIdx = s.indexOf("?"), hIdx = s.indexOf("#");
+        const cut = qIdx > -1 && hIdx > -1 ? Math.min(qIdx, hIdx) : Math.max(qIdx, hIdx);
+        if (cut > -1) s = s.slice(0, cut);
+        if (s.startsWith("https://vfs.local/")) s = s.slice("https://vfs.local/".length);
+        else if (s.startsWith("http://vfs.local/")) s = s.slice("http://vfs.local/".length);
+        else if (s.startsWith("null/")) s = s.slice("null/".length);
+        else if (s.startsWith("about:srcdoc")) s = s.slice("about:srcdoc".length);
+        else if (s.startsWith("file://")) {
+          const hrefDir = window.location.protocol === "file:" ? window.location.href.slice(0, window.location.href.lastIndexOf("/") + 1) : "";
+          if (hrefDir && s.startsWith(hrefDir)) s = s.slice(hrefDir.length);
+          else s = s.slice("file://".length);
+        } else if (/^https?:\/\//i.test(s)) {
+          try {
+            const u = new URL(s);
+            if (u.origin === window.location.origin) s = u.pathname;
+            else return null;
+          } catch { return null; }
+        }
+        s = s.replace(/^\/+/, "");
+        if (s.startsWith("workspace/")) s = s.slice("workspace/".length);
+        const norm = __vfsNormRel(s);
+        if (map.has(norm)) return norm;
+        return null;
+      };
+      const __vfsBytes = (item) => {
+        if (!item.isBinary) return new TextEncoder().encode(item.content || "");
+        const bin = atob(item.content || "");
+        const u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        return u8;
+      };
+      const __vfsMakeResponse = (key) => {
+        const item = __vfsFiles.get(key);
+        if (!item) return null;
+        const body = item.isBinary ? __vfsBytes(item) : (item.content || "");
+        return new Response(body, { status: 200, statusText: "OK", headers: { "Content-Type": __vfsGuessMime(key) } });
+      };
+      const __origNativeEval = window.eval;
+      const __nativeDynImport = __origNativeEval("(u) => import(u)");
+      globalThis.__vfsImport = (spec) => {
+        const key = __vfsResolveKey(spec, __vfsJsUrls);
+        if (key) return __nativeDynImport(__vfsJsUrls.get(key));
+        return __nativeDynImport(spec);
+      };
+      const __rewriteEvalImports = (code) => {
+        if (typeof code !== "string" || !code.includes("import")) return code;
+        const isIdent = (c) => /[a-zA-Z0-9_$]/.test(c || "");
+        let out = "", i = 0, mode = "code";
+        const stack = [];
+        while (i < code.length) {
+          const ch = code[i], nx = code[i + 1];
+          if (mode === "sl") { out += ch; if (ch === "\n") mode = "code"; i++; continue; }
+          if (mode === "ml") { out += ch; if (ch === "*" && nx === "/") { out += "/"; i += 2; mode = "code"; continue; } i++; continue; }
+          if (mode === "sq" || mode === "dq") {
+            out += ch;
+            if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
+            if ((mode === "sq" && ch === "'") || (mode === "dq" && ch === '"')) mode = "code";
+            i++; continue;
+          }
+          if (mode === "tpl") {
+            out += ch;
+            if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
+            if (ch === "$" && nx === "{") { out += "{"; i += 2; stack.push("tpl"); mode = "code"; continue; }
+            if (ch === "`") mode = "code";
+            i++; continue;
+          }
+          if (ch === "/" && nx === "/") { out += "//"; i += 2; mode = "sl"; continue; }
+          if (ch === "/" && nx === "*") { out += "/*"; i += 2; mode = "ml"; continue; }
+          if (ch === "'") { out += ch; i++; mode = "sq"; continue; }
+          if (ch === '"') { out += ch; i++; mode = "dq"; continue; }
+          if (ch === "`") { out += ch; i++; mode = "tpl"; continue; }
+          if (ch === "{" && stack.length) { stack.push("brace"); out += ch; i++; continue; }
+          if (ch === "}" && stack.length) { const top = stack.pop(); out += ch; i++; if (top === "tpl") mode = "tpl"; continue; }
+          if (code.startsWith("import", i) && !isIdent(code[i - 1])) {
+            let p = i - 1;
+            while (p >= 0 && /\s/.test(code[p])) p--;
+            if (code[p] !== ".") {
+              let j = i + 6;
+              while (j < code.length && /\s/.test(code[j])) j++;
+              if (code[j] === "(") {
+                out += "globalThis.__vfsImport";
+                i += 6;
+                continue;
+              }
+            }
+          }
+          out += ch; i++;
+        }
+        return out;
+      };
+      window.eval = function(code) {
+        return __origNativeEval(typeof code === "string" ? __rewriteEvalImports(code) : code);
+      };
+    `;
+
+    const scanAndTransformJs = (code, { vfsMetaUrl = "", rewriteDynamic = false } = {}) => {
+      if (!code || (!code.includes("import") && !vfsMetaUrl)) return code;
+      const isIdent = (c) => /[a-zA-Z0-9_$]/.test(c || "");
+      let out = "", i = 0, mode = "code";
+      const stack = [];
+      while (i < code.length) {
+        const ch = code[i], nx = code[i + 1];
+        if (mode === "sl") { out += ch; if (ch === "\n") mode = "code"; i++; continue; }
+        if (mode === "ml") { out += ch; if (ch === "*" && nx === "/") { out += "/"; i += 2; mode = "code"; continue; } i++; continue; }
+        if (mode === "sq" || mode === "dq") {
+          out += ch;
+          if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
+          if ((mode === "sq" && ch === "'") || (mode === "dq" && ch === '"')) mode = "code";
+          i++; continue;
+        }
+        if (mode === "tpl") {
+          out += ch;
+          if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
+          if (ch === "$" && nx === "{") { out += "{"; i += 2; stack.push("tpl"); mode = "code"; continue; }
+          if (ch === "`") mode = "code";
+          i++; continue;
+        }
+        if (ch === "/" && nx === "/") { out += "//"; i += 2; mode = "sl"; continue; }
+        if (ch === "/" && nx === "*") { out += "/*"; i += 2; mode = "ml"; continue; }
+        if (ch === "'") { out += ch; i++; mode = "sq"; continue; }
+        if (ch === '"') { out += ch; i++; mode = "dq"; continue; }
+        if (ch === "`") { out += ch; i++; mode = "tpl"; continue; }
+        if (ch === "{" && stack.length) { stack.push("brace"); out += ch; i++; continue; }
+        if (ch === "}" && stack.length) { const top = stack.pop(); out += ch; i++; if (top === "tpl") mode = "tpl"; continue; }
+
+        if (vfsMetaUrl && code.startsWith("import.meta.url", i) && !isIdent(code[i - 1]) && !isIdent(code[i + 15]) && code[i + 15] !== ".") {
+          let p = i - 1;
+          while (p >= 0 && /\s/.test(code[p])) p--;
+          if (code[p] !== ".") {
+            out += JSON.stringify(vfsMetaUrl);
+            i += 15;
+            continue;
+          }
+        }
+        if (rewriteDynamic && code.startsWith("import", i) && !isIdent(code[i - 1])) {
+          let p = i - 1;
+          while (p >= 0 && /\s/.test(code[p])) p--;
+          if (code[p] !== ".") {
+            let j = i + 6;
+            while (j < code.length && /\s/.test(code[j])) j++;
+            if (code[j] === "(") {
+              let k = j + 1;
+              while (k < code.length && /\s/.test(code[k])) k++;
+              const fc = code[k];
+              const isStaticLiteral = fc === "'" || fc === '"';
+              if (!isStaticLiteral) {
+                out += "globalThis.__vfsImport";
+                i += 6;
+                continue;
+              }
+            }
+          }
+        }
+        out += ch; i++;
       }
       return out;
     };
 
-    const transformImportMetaUrls = (code, relPath = "") => {
-      if (!code.includes("import.meta.url")) return code;
+    const transformImportMetaUrls = (code, vfsPath = "") => {
+      const cleanRel = vfsPath.replace(/^\/workspace\//, "").replace(/^\/+/, "");
       const imps = [];
-      let out = code.replace(/new\s+URL\(\s*(['"`])(\.\.?\/[^'"`]+)\1\s*,\s*import\.meta\.url\s*\)/g, (_, q, rel) => {
-        const id = `__vfs_asset_url_${imps.length}__`;
-        imps.push(`import ${id} from ${JSON.stringify(rel + (rel.includes("?") ? "&" : "?") + "url")};`);
-        return `new URL(${id})`;
+      let out = code;
+      if (out.includes("import.meta.url")) {
+        out = out.replace(/new\s+URL\(\s*(['"`])(\.\.?\/[^'"`]+)\1\s*,\s*import\.meta\.url\s*\)/g, (_, q, rel) => {
+          const id = `__vfs_asset_url_${imps.length}__`;
+          imps.push(`import ${id} from ${JSON.stringify(rel + (rel.includes("?") ? "&" : "?") + "url")};`);
+          return `new URL(${id})`;
+        });
+      }
+      out = scanAndTransformJs(out, {
+        vfsMetaUrl: cleanRel ? `https://vfs.local/${cleanRel}` : "",
+        rewriteDynamic: true
       });
-      const virtualUrl = JSON.stringify("https://vfs.local/" + relPath.replace(/^\/+/, ""));
-      out = replaceImportMetaUrlsOutsideStrings(out, virtualUrl);
       return imps.length ? imps.join("\n") + "\n" + out : out;
     };
 
@@ -483,7 +611,7 @@
       return imps.join("\n") + "\nexport default async function __runWorker__(self,globalThis,postMessage,addEventListener,removeEventListener,close){\nlet onmessage=null,onerror=null;\n" + body + "\nif(typeof onmessage==='function'&&!self.onmessage)self.onmessage=onmessage;\nif(typeof onerror==='function'&&!self.onerror)self.onerror=onerror;\n}";
     }
 
-    async function bundleCode(entryPath, files, { isWorker = false, format = "esm" } = {}) {
+    async function bundleCode(entryPath, files, { isWorker = false } = {}) {
       if (!esbuildInit) {
         const tInit = performance.now();
         Logger.log("Initializing esbuild-wasm (v0.28.2)...", "BUNDLE");
@@ -497,7 +625,7 @@
       const loadedVfsFiles = [];
 
       const res = await esbuild.build({
-        entryPoints: [entryPath], bundle: true, write: false, format, outfile: "bundle.js",
+        entryPoints: [entryPath], bundle: true, write: false, format: "esm", outfile: "bundle.js",
         jsx: isReact ? "automatic" : undefined,
         define: { "process.env.NODE_ENV": '"development"', global: "globalThis" },
         plugins: [{
@@ -542,8 +670,7 @@
               const m = FSUtils.findFile(files, cleanPath);
               if (!m) return { errors: [{ text: `Module not found: ${cleanPath}` }] };
 
-              const relPath = m.path.replace(/^\/workspace\//, "");
-              loadedVfsFiles.push(relPath);
+              loadedVfsFiles.push(m.path.replace(/^\/workspace\//, ""));
               const ext = m.path.split(".").pop()?.toLowerCase() ?? "";
               const raw = FSUtils.toStr(m.content);
 
@@ -558,31 +685,32 @@
                   loader: "js"
                 };
               }
+              if (ext === "css") {
+                const c = JSON.stringify(raw);
+                return {
+                  contents: params.has("url")
+                    ? `export default URL.createObjectURL(new Blob([${c}],{type:"text/css"}));`
+                    : `if(typeof document<"u")document.head.appendChild(Object.assign(document.createElement("style"),{textContent:${c}}));export default ${c};`,
+                  loader: "js"
+                };
+              }
+              if (ext === "svg") {
+                const svgUri = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(raw);
+                return { contents: `export default ${JSON.stringify(svgUri)};`, loader: "js" };
+              }
+              if (Object.hasOwn(FSUtils.MIME, ext)) {
+                const u8 = m.content instanceof Uint8Array ? m.content : new TextEncoder().encode(raw);
+                return { contents: `export default "data:${FSUtils.MIME[ext]};base64,${FSUtils.toB64(u8)}";`, loader: "js" };
+              }
               if (params.has("url")) {
                 const mime = FSUtils.getMime(m.path);
-                if (Object.hasOwn(FSUtils.MIME, ext)) {
-                  const u8 = m.content instanceof Uint8Array ? m.content : new TextEncoder().encode(raw);
-                  return { contents: `export default "data:${mime};base64,${FSUtils.toB64(u8)}";`, loader: "js" };
-                }
                 return {
                   contents: `export default URL.createObjectURL(new Blob([${JSON.stringify(raw)}],{type:${JSON.stringify(mime)}}));`,
                   loader: "js"
                 };
               }
-              if (ext === "css") {
-                const c = JSON.stringify(raw);
-                return {
-                  contents: `if(typeof document<"u")document.head.appendChild(Object.assign(document.createElement("style"),{textContent:${c}}));export default ${c};`,
-                  loader: "js"
-                };
-              }
-              if (ext === "svg") return { contents: `export default ${JSON.stringify("data:image/svg+xml;charset=utf-8," + encodeURIComponent(raw))};`, loader: "js" };
-              if (Object.hasOwn(FSUtils.MIME, ext)) {
-                const u8 = m.content instanceof Uint8Array ? m.content : new TextEncoder().encode(raw);
-                return { contents: `export default "data:${FSUtils.MIME[ext]};base64,${FSUtils.toB64(u8)}";`, loader: "js" };
-              }
-              if (/^(?:txt|md|csv|html?|xml|py|pyi|toml|ya?ml|ini|cfg|glsl|vert|frag|wgsl|sql)$/.test(ext)) return { contents: raw, loader: "text" };
-              return { contents: FSUtils.isTsOrJs(m.path) ? transformImportMetaUrls(raw, relPath) : raw, loader: /^(?:tsx?|jsx|json)$/.test(ext) ? ext : "js" };
+              if (/^(?:txt|md|csv|html?|xml|py|pyi|sql|toml|ya?ml|ini|cfg|glsl|wgsl|vert|frag)$/.test(ext)) return { contents: raw, loader: "text" };
+              return { contents: FSUtils.isTsOrJs(m.path) ? transformImportMetaUrls(raw, m.path) : raw, loader: /^(?:tsx?|jsx|json)$/.test(ext) ? ext : "js" };
             });
           }
         }]
@@ -605,9 +733,55 @@
       return isWorker ? wrapWorkerEsm(out) : out;
     }
 
-    function createSandboxHtml(codeOrHtml, isHtmlEntry = false, isReactProject = true, vfsContext = null) {
-      const vfsFilesJson = FSUtils.safeJson(vfsContext?.files ? FSUtils.buildVfsPayload(vfsContext.files) : {});
-      const vfsBaseDirJson = FSUtils.safeJson((vfsContext?.baseDir || "").replace(/^\/+|\/+$/g, ""));
+    async function prepareVfsJsModules(projectFiles, { exclude = [], isPyEntry = false } = {}) {
+      const excludeSet = new Set(exclude.map((n) => n.replace(/^\/+/, "")));
+      const fileMap = FSUtils.toFileMap(projectFiles);
+      const modules = {};
+      for (const f of projectFiles) {
+        if (!FSUtils.isTsOrJs(f.name) || excludeSet.has(f.name)) continue;
+        if (isPyEntry && /(?:^|\/)boot\.js$/i.test(f.name)) continue;
+        const ext = f.name.split(".").pop()?.toLowerCase() || "";
+        const raw = FSUtils.toStr(f.content);
+        const needsBundle = ext !== "js" && ext !== "mjs"
+          || /(?:^|\n)\s*import\b[^'"]*['"](?:\.\.?\/|[@~]\/)/.test(raw)
+          || /\brequire\s*\(/.test(raw);
+        if (needsBundle) {
+          try {
+            modules[f.name] = await bundleCode(`/workspace/${f.name}`, fileMap);
+          } catch (e) {
+            Logger.log(`Note: could not pre-bundle ${f.name}: ${e?.message || e}`, "WARN");
+          }
+        } else {
+          modules[f.name] = scanAndTransformJs(raw, {
+            vfsMetaUrl: `https://vfs.local/${f.name}`,
+            rewriteDynamic: true
+          });
+        }
+      }
+      return modules;
+    }
+
+    async function prepareVfsFiles(projectFiles) {
+      const out = {};
+      for (const f of projectFiles) {
+        const isBinary = !FSUtils.TEXT_EXTS.test(f.name);
+        if (!isBinary) {
+          out[f.name] = { isBinary: false, content: FSUtils.toStr(f.content) };
+        } else {
+          const b64 = f.content instanceof Uint8Array
+            ? FSUtils.toB64(f.content)
+            : typeof f.content === "string"
+              ? FSUtils.toB64(new TextEncoder().encode(f.content))
+              : await FSUtils.toBase64(f.content);
+          out[f.name] = { isBinary: true, content: b64 };
+        }
+      }
+      return out;
+    }
+
+    function createSandboxHtml(codeOrHtml, isHtmlEntry = false, isReactProject = true, vfsPayload = null) {
+      const vfsFilesJson = vfsPayload ? FSUtils.safeJson(vfsPayload.files || {}) : "{}";
+      const vfsJsJson = vfsPayload ? FSUtils.safeJson(vfsPayload.jsModules || {}) : "{}";
 
       const harness = `<script>(() => {
         const sendLog = (level, messages) => {
@@ -660,131 +834,6 @@
         try { localStorage.getItem("__t"); } catch {
           const ms = () => { let s = {}; return { getItem: k => Object.hasOwn(s, k) ? s[k] : null, setItem: (k, v) => { s[k] = String(v); }, removeItem: k => { delete s[k]; }, clear: () => { s = {}; }, key: i => Object.keys(s)[i] ?? null, get length() { return Object.keys(s).length; } }; };
           try { Object.defineProperty(window, "localStorage", { value: ms(), configurable: true }); Object.defineProperty(window, "sessionStorage", { value: ms(), configurable: true }); } catch {}
-        }
-
-        const __VFS_FILES__ = ${vfsFilesJson};
-        const __VFS_BASE_DIR__ = ${vfsBaseDirJson};
-        const __VFS_ORIGIN__ = "https://vfs.local";
-        const __VFS_BASE__ = __VFS_BASE_DIR__ ? (__VFS_ORIGIN__ + "/" + __VFS_BASE_DIR__ + "/") : (__VFS_ORIGIN__ + "/");
-        const __VFS_BLOB_CACHE__ = new Map();
-        window.__VFS_FILES__ = __VFS_FILES__;
-
-        const OrigURL = window.URL;
-        const origCreateObjURL = OrigURL.createObjectURL.bind(OrigURL);
-        window.__vfsWorkerCodeMap = new Map();
-        window.__vfsBlobMap = new Map();
-        window.__vfsWorkerModuleCache = new Map();
-
-        class PatchedURL extends OrigURL {
-          constructor(url, base) {
-            if (base !== undefined) {
-              const b = typeof base === "string" ? base : String(base?.href ?? base);
-              if (b.startsWith("about:")) base = __VFS_BASE__;
-            }
-            super(url, base);
-          }
-        }
-        PatchedURL.createObjectURL = (o) => {
-          const u = origCreateObjURL(o);
-          if (o instanceof Blob) window.__vfsBlobMap.set(u, o);
-          return u;
-        };
-        window.URL = PatchedURL;
-
-        const isRelativeLike = (s) => typeof s === "string" && s.length > 0 && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(s);
-        const lookupVfs = (rawUrl) => {
-          if (!rawUrl || typeof rawUrl !== "string") return null;
-          let parsed = null;
-          try {
-            if (isRelativeLike(rawUrl)) {
-              parsed = new OrigURL(rawUrl, __VFS_BASE__);
-            } else if (rawUrl.startsWith(__VFS_ORIGIN__)) {
-              parsed = new OrigURL(rawUrl);
-            } else if (rawUrl.startsWith("about:srcdoc")) {
-              const suffix = rawUrl.slice("about:srcdoc".length);
-              if (suffix && !suffix.startsWith("#")) parsed = new OrigURL(suffix.replace(/^\/+/, ""), __VFS_BASE__);
-            }
-          } catch { return null; }
-          if (!parsed || parsed.origin !== __VFS_ORIGIN__) return null;
-          const p = decodeURIComponent(parsed.pathname).replace(/^\/+/, "");
-          const cands = [p];
-          if (p.startsWith("workspace/")) cands.push(p.slice("workspace/".length));
-          if (__VFS_BASE_DIR__ && !p.startsWith(__VFS_BASE_DIR__ + "/")) cands.push(__VFS_BASE_DIR__ + "/" + p);
-          for (const k of cands) {
-            if (Object.hasOwn(__VFS_FILES__, k)) return { key: k, entry: __VFS_FILES__[k], url: parsed.href };
-          }
-          return { key: p, entry: null, url: parsed.href, isVfsMiss: true };
-        };
-
-        const vfsBytes = (entry) => {
-          if (entry.t === 1) return new TextEncoder().encode(entry.d);
-          const bin = atob(entry.d);
-          const u8 = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-          return u8;
-        };
-
-        const vfsText = (entry) => entry.t === 1 ? entry.d : new TextDecoder().decode(vfsBytes(entry));
-
-        const getVfsBlobUrl = (rawUrl) => {
-          const hit = lookupVfs(rawUrl);
-          if (!hit || !hit.entry) return null;
-          if (!__VFS_BLOB_CACHE__.has(hit.key)) {
-            const data = hit.entry.t === 1 ? hit.entry.d : vfsBytes(hit.entry);
-            __VFS_BLOB_CACHE__.set(hit.key, origCreateObjURL(new Blob([data], { type: hit.entry.m || "application/octet-stream" })));
-          }
-          return __VFS_BLOB_CACHE__.get(hit.key);
-        };
-
-        const OrigRequest = window.Request;
-        if (OrigRequest) {
-          window.Request = class extends OrigRequest {
-            constructor(input, init) {
-              if (typeof input === "string" && isRelativeLike(input)) {
-                input = new OrigURL(input, __VFS_BASE__).href;
-              }
-              super(input, init);
-            }
-          };
-        }
-
-        const origSetAttr = Element.prototype.setAttribute;
-        Element.prototype.setAttribute = function(name, value) {
-          if ((name === "href" || name === "src") && typeof value === "string") {
-            const tag = this.tagName;
-            if (tag === "LINK" || tag === "SCRIPT" || tag === "IMG" || tag === "AUDIO" || tag === "VIDEO" || tag === "SOURCE") {
-              const bu = getVfsBlobUrl(value);
-              if (bu) value = bu;
-            }
-          }
-          return origSetAttr.call(this, name, value);
-        };
-
-        for (const [Proto, prop] of [
-          [window.HTMLLinkElement?.prototype, "href"],
-          [window.HTMLScriptElement?.prototype, "src"],
-          [window.HTMLImageElement?.prototype, "src"],
-          [window.HTMLMediaElement?.prototype, "src"],
-          [window.HTMLSourceElement?.prototype, "src"]
-        ]) {
-          if (!Proto) continue;
-          const desc = Object.getOwnPropertyDescriptor(Proto, prop);
-          if (desc?.configurable && desc.set && desc.get) {
-            try {
-              Object.defineProperty(Proto, prop, {
-                configurable: true,
-                enumerable: desc.enumerable,
-                get: desc.get,
-                set(val) {
-                  if (typeof val === "string") {
-                    const bu = getVfsBlobUrl(val);
-                    if (bu) val = bu;
-                  }
-                  return desc.set.call(this, val);
-                }
-              });
-            } catch {}
-          }
         }
 
         let groupDepth = 0;
@@ -842,6 +891,7 @@
           sendLog("GROUP", [pad() + "▼ " + (a.length ? a.map(v => fmt(v)).join(" ") : "console.group")]);
           groupDepth = Math.min(groupDepth + 1, 10);
         };
+
         console.groupCollapsed = (...a) => {
           sendLog("GROUP", [pad() + "▶ " + (a.length ? a.map(v => fmt(v)).join(" ") : "console.groupCollapsed")]);
           groupDepth = Math.min(groupDepth + 1, 10);
@@ -871,21 +921,28 @@
           sendLog("CSP_ERR", ["Blocked '" + e.blockedURI + "' by directive '" + e.violatedDirective + "'"]);
         });
 
+        window.__vfsWorkerCodeMap = new Map(); window.__vfsBlobMap = new Map(); window.__vfsWorkerModuleCache = new Map();
+        const origURL = URL.createObjectURL.bind(URL);
+        URL.createObjectURL = (o) => { const u = origURL(o); if (o instanceof Blob) window.__vfsBlobMap.set(u, o); return u; };
+
+        ${VFS_BRIDGE_SCRIPT}
+        const __initVfsFiles = ${vfsFilesJson};
+        const __initVfsJs = ${vfsJsJson};
+        for (const [k, v] of Object.entries(__initVfsFiles)) __vfsFiles.set(k, v);
+        for (const [k, code] of Object.entries(__initVfsJs)) {
+          __vfsJsUrls.set(k, origURL(new Blob([code], { type: "application/javascript" })));
+        }
+
         if (typeof window.fetch === "function") {
           const origFetch = window.fetch.bind(window);
           window.fetch = async (input, init) => {
-            const method = (init?.method || (input instanceof OrigRequest ? input.method : "GET")).toUpperCase();
+            const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
             const rawUrl = typeof input === "string" ? input : (input instanceof URL ? input.href : (input?.url || String(input)));
-            const hit = lookupVfs(rawUrl);
-            if (hit) {
-              if (hit.entry) {
-                const body = hit.entry.t === 1 ? hit.entry.d : vfsBytes(hit.entry);
-                const res = new Response(body, { status: 200, statusText: "OK", headers: { "Content-Type": hit.entry.m || "application/octet-stream" } });
-                try { Object.defineProperty(res, "url", { value: hit.url }); } catch {}
-                return res;
-              }
-              sendLog("NET_WARN", [method + " " + rawUrl + " -> 404 Not Found (VFS)"]);
-              return new Response("Not Found", { status: 404, statusText: "Not Found" });
+            const vfsKey = __vfsResolveKey(rawUrl, __vfsFiles);
+            if (vfsKey) {
+              const res = __vfsMakeResponse(vfsKey);
+              sendLog("NET", [method + " " + vfsKey + " -> 200 OK [VFS]"]);
+              return res;
             }
             const shortUrl = rawUrl.startsWith("data:") ? rawUrl.slice(0, 48) + "..." : rawUrl;
             const t0 = performance.now();
@@ -905,41 +962,34 @@
         if (typeof XMLHttpRequest !== "undefined") {
           const origOpen = XMLHttpRequest.prototype.open;
           const origSend = XMLHttpRequest.prototype.send;
-          XMLHttpRequest.prototype.open = function(method, url, asyncFlag = true, ...rest) {
-            this.__xhrMeta = { method: String(method || "GET").toUpperCase(), url: String(url || ""), async: asyncFlag !== false };
-            const hit = lookupVfs(this.__xhrMeta.url);
-            if (hit) {
-              this.__xhrVfsHit = hit;
-              return;
-            }
-            this.__xhrVfsHit = null;
-            return origOpen.call(this, method, url, asyncFlag, ...rest);
+          XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+            this.__xhrMeta = { method: String(method || "GET").toUpperCase(), url: String(url || "") };
+            return origOpen.call(this, method, url, ...rest);
           };
           XMLHttpRequest.prototype.send = function(...args) {
-            if (this.__xhrVfsHit) {
-              const xhr = this, hit = this.__xhrVfsHit;
-              const complete = () => {
-                const ok = Boolean(hit.entry);
-                const rt = xhr.responseType || "";
-                let respVal = null, respText = "";
-                if (ok) {
-                  if (rt === "arraybuffer") respVal = vfsBytes(hit.entry).buffer;
-                  else if (rt === "blob") respVal = new Blob([hit.entry.t === 1 ? hit.entry.d : vfsBytes(hit.entry)], { type: hit.entry.m });
-                  else if (rt === "json") { try { respVal = JSON.parse(vfsText(hit.entry)); } catch { respVal = null; } }
-                  else { respText = vfsText(hit.entry); respVal = respText; }
-                }
-                for (const [k, v] of [["readyState", 4], ["status", ok ? 200 : 404], ["statusText", ok ? "OK" : "Not Found"], ["responseURL", hit.url], ["response", respVal], ["responseText", respText]]) {
-                  try { Object.defineProperty(xhr, k, { configurable: true, get: () => v }); } catch {}
-                }
-                xhr.dispatchEvent(new Event("readystatechange"));
-                xhr.dispatchEvent(new ProgressEvent("load"));
-                xhr.dispatchEvent(new ProgressEvent("loadend"));
-              };
-              if (this.__xhrMeta?.async === false) complete();
-              else queueMicrotask(complete);
+            const meta = this.__xhrMeta || { method: "GET", url: "(unknown)" };
+            const vfsKey = __vfsResolveKey(meta.url, __vfsFiles);
+            if (vfsKey) {
+              const item = __vfsFiles.get(vfsKey);
+              const bytes = __vfsBytes(item);
+              const text = item.isBinary ? new TextDecoder().decode(bytes) : (item.content || "");
+              const rt = this.responseType || "";
+              const respVal = rt === "arraybuffer" ? bytes.buffer : rt === "blob" ? new Blob([bytes], { type: __vfsGuessMime(vfsKey) }) : rt === "json" ? JSON.parse(text) : text;
+              queueMicrotask(() => {
+                try {
+                  Object.defineProperty(this, "readyState", { value: 4, configurable: true });
+                  Object.defineProperty(this, "status", { value: 200, configurable: true });
+                  Object.defineProperty(this, "statusText", { value: "OK", configurable: true });
+                  Object.defineProperty(this, "responseText", { value: text, configurable: true });
+                  Object.defineProperty(this, "response", { value: respVal, configurable: true });
+                } catch {}
+                this.dispatchEvent(new Event("readystatechange"));
+                this.dispatchEvent(new ProgressEvent("load"));
+                this.dispatchEvent(new ProgressEvent("loadend"));
+              });
+              sendLog("NET", ["XHR " + meta.method + " " + vfsKey + " -> 200 OK [VFS]"]);
               return;
             }
-            const meta = this.__xhrMeta || { method: "GET", url: "(unknown)" };
             const t0 = performance.now();
             this.addEventListener("loadend", () => {
               const dt = (performance.now() - t0).toFixed(0);
@@ -981,7 +1031,7 @@
         const loadMod = (raw) => {
           const w = wrapWorkerEsm(raw);
           if (!window.__vfsWorkerModuleCache.has(w)) {
-            const u = origCreateObjURL(new Blob([w], { type: "application/javascript" }));
+            const u = origURL(new Blob([w], { type: "application/javascript" }));
             window.__vfsWorkerModuleCache.set(w, import(u).finally(() => URL.revokeObjectURL(u)));
           }
           return window.__vfsWorkerModuleCache.get(w);
@@ -1031,8 +1081,6 @@
           const s = String(u);
           if (window.__vfsWorkerCodeMap.has(s)) return window.__createVirtualWorker(window.__vfsWorkerCodeMap.get(s), o);
           if (window.__vfsBlobMap.has(s)) return window.__createVirtualWorker(window.__vfsBlobMap.get(s).text(), o);
-          const hit = lookupVfs(s);
-          if (hit?.entry) return window.__createVirtualWorker(vfsText(hit.entry), o);
           sendLog("WORKER", ["Spawning native Worker: " + s]);
           return new NW(u, o);
         };
@@ -1045,18 +1093,19 @@
         imports: { "react": rU, "react/": rU, "react/jsx-runtime": rxU, "react/jsx-dev-runtime": rxU, "react-dom": rdU, "react-dom/": rdU, "react-dom/client": rdU }
       });
 
-      const hasOwnTailwind = isHtmlEntry && /@tailwindcss\/browser|cdn\.tailwindcss\.com/i.test(codeOrHtml);
       const reactHead = isReactProject
         ? `<script type="importmap">${importMap}<\/script>
   <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"><\/script>
-  <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"><\/script>\n`
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"><\/script>`
         : "";
-      const twHead = hasOwnTailwind
+      const hasTwBrowser = isHtmlEntry && /@tailwindcss\/browser/.test(codeOrHtml);
+      const twHead = hasTwBrowser
         ? ""
         : `<script src="https://unpkg.com/@tailwindcss/browser@4"><\/script>
-  <style type="text/tailwindcss">@import "tailwindcss";</style>\n`;
+  <style type="text/tailwindcss">@import "tailwindcss";</style>`;
 
-      const head = `${reactHead}${twHead}<script>globalThis.global=globalThis;globalThis.process={env:{NODE_ENV:"development"}};<\/script>${harness}`;
+      const head = `${reactHead}${twHead}
+  <script>globalThis.global=globalThis;globalThis.process={env:{NODE_ENV:"development"}};<\/script>${harness}`;
 
       if (isHtmlEntry) {
         if (/<head(?:\s[^>]*)?>/i.test(codeOrHtml)) return codeOrHtml.replace(/<head(?:\s[^>]*)?>/i, (m) => m + head);
@@ -1085,12 +1134,10 @@
 
     async function buildStandalone(target, projectFiles) {
       const fileMap = FSUtils.toFileMap(projectFiles), isReact = FSUtils.isReactProj(fileMap), t0 = performance.now();
-      const targetDir = FSUtils.getDir(target.name);
-      const vfsContext = { files: projectFiles, baseDir: targetDir === "." ? "" : targetDir };
-
       if (FSUtils.isHtml(target.name)) {
         Logger.log(`Bundling HTML entry: ${target.name}...`, "BUNDLE");
         const doc = new DOMParser().parseFromString(FSUtils.toStr(target.content), "text/html");
+        const bundledScripts = [];
         for (const l of doc.querySelectorAll('link[rel~="stylesheet"][href]')) {
           const href = l.getAttribute("href");
           const res = FSUtils.resolvePath(target.name, href), m = FSUtils.findFile(fileMap, res);
@@ -1107,52 +1154,47 @@
         for (const s of doc.querySelectorAll("script[src]")) {
           const src = s.getAttribute("src");
           const res = FSUtils.resolvePath(target.name, src), entry = res.startsWith("/") ? res : `/workspace/${res}`;
-          const m = FSUtils.findFile(fileMap, entry);
-          if (m) {
+          const found = FSUtils.findFile(fileMap, entry);
+          if (found) {
+            bundledScripts.push(found.path.replace(/^\/workspace\//, ""));
             const inl = doc.createElement("script");
-            const isMod = (s.getAttribute("type") || "").toLowerCase() === "module";
-            const rawSrc = FSUtils.toStr(m.content);
-            const looksLikeEsmOrTs = /\.(?:tsx?|jsx|mjs)$/i.test(m.path) || /^\s*(?:import|export)\b/m.test(rawSrc);
-            if (isMod) {
-              inl.type = "module";
-              inl.textContent = (await bundleCode(entry, fileMap)).replace(/<\/script>/gi, "<\\/script>");
-            } else if (looksLikeEsmOrTs) {
-              inl.textContent = (await bundleCode(entry, fileMap, { format: "iife" })).replace(/<\/script>/gi, "<\\/script>");
-            } else {
-              inl.textContent = rawSrc.replace(/<\/script>/gi, "<\\/script>");
-            }
+            inl.type = "module";
+            inl.textContent = (await bundleCode(entry, fileMap)).replace(/<\/script>/gi, "<\\/script>");
             s.replaceWith(inl);
-            Logger.log(`${isMod ? "Bundled" : "Inlined"} script: ${src}`, "BUNDLE");
+            Logger.log(`Bundled & inlined script: ${src}`, "BUNDLE");
           } else if (!/^(?:https?:|data:|blob:|\/\/)/i.test(src)) {
             Logger.log(`Script not found in workspace: ${src}`, "WARN");
           }
         }
-
-        let inlineIdx = 0;
-        for (const s of doc.querySelectorAll("script:not([src])")) {
-          if ((s.getAttribute("type") || "").toLowerCase() !== "module") continue;
-          const rawInline = s.textContent || "";
-          if (!/(?:from|import)\s*['"](?:\.\.?\/|[@~]\/)|import\.meta\.url/.test(rawInline)) continue;
-          const virtName = (targetDir && targetDir !== "." ? targetDir + "/" : "") + `__inline_module_${inlineIdx++}__.js`;
-          const tempFiles = {
-            ...fileMap,
-            [virtName]: rawInline,
-            ["/" + virtName]: rawInline,
-            ["/workspace/" + virtName]: rawInline
-          };
-          s.textContent = (await bundleCode("/workspace/" + virtName, tempFiles)).replace(/<\/script>/gi, "<\\/script>");
-        }
-
+        const [vfsFiles, vfsJsModules] = await Promise.all([
+          prepareVfsFiles(projectFiles),
+          prepareVfsJsModules(projectFiles, { exclude: bundledScripts })
+        ]);
         Logger.log(`Finished bundling HTML ${target.name} in ${(performance.now() - t0).toFixed(0)}ms`, "PERF");
-        return createSandboxHtml("<!DOCTYPE html>\n" + doc.documentElement.outerHTML, true, isReact, vfsContext);
+        return createSandboxHtml("<!DOCTYPE html>\n" + doc.documentElement.outerHTML, true, isReact, {
+          files: vfsFiles,
+          jsModules: vfsJsModules
+        });
       }
       Logger.log(`Bundling TS/JS entry: ${target.name}...`, "BUNDLE");
-      const js = await bundleCode(`/workspace/${target.name.replaceAll("\\", "/").replace(/^\/+/, "")}`, fileMap);
+      const entryNorm = target.name.replaceAll("\\", "/").replace(/^\/+/, "");
+      const js = await bundleCode(`/workspace/${entryNorm}`, fileMap);
+      let vfsPayload = null;
+      if (projectFiles.length > 1) {
+        const [vfsFiles, vfsJsModules] = await Promise.all([
+          prepareVfsFiles(projectFiles),
+          prepareVfsJsModules(projectFiles, { exclude: [entryNorm] })
+        ]);
+        vfsPayload = { files: vfsFiles, jsModules: vfsJsModules };
+      }
       Logger.log(`Finished bundling ${target.name} in ${(performance.now() - t0).toFixed(0)}ms`, "PERF");
-      return createSandboxHtml(js, false, isReact, vfsContext);
+      return createSandboxHtml(js, false, isReact, vfsPayload);
     }
 
-    return { bundleCode, createSandboxHtml, buildStandalone };
+    return {
+      VFS_BRIDGE_SCRIPT, bundleCode, createSandboxHtml, buildStandalone,
+      prepareVfsJsModules, prepareVfsFiles
+    };
   })();
   //#endregion
 
@@ -1187,7 +1229,6 @@ PKG = {
     "cv2": "opencv-python",
     "sklearn": "scikit-learn",
     "skimage": "scikit-image",
-    "skfuzzy": "scikit-fuzzy",
     "bs4": "beautifulsoup4",
     "yaml": "pyyaml",
     "pygame": "pygame-ce",
@@ -1203,6 +1244,7 @@ PKG = {
     "docx": "python-docx",
     "pptx": "python-pptx",
     "fitz": "PyMuPDF",
+    "simple_pid": "simple-pid",
 }
 
 def _is_mod_available(mod_name):
@@ -1667,9 +1709,7 @@ async def _run_entry(entry_rel):
         if m not in _BASELINE_MODULES:
             mod = sys.modules.get(m)
             f = getattr(mod, "__file__", "") or ""
-            paths = getattr(mod, "__path__", None) or ()
-            in_ws = f.startswith(_WORKSPACE_ROOT) or f.startswith("<") or any(str(p).startswith(_WORKSPACE_ROOT) for p in paths)
-            if in_ws:
+            if f.startswith(_WORKSPACE_ROOT) or f.startswith("<"):
                 sys.modules.pop(m, None)
                 evicted += 1
     if evicted:
@@ -1685,30 +1725,17 @@ async def _run_entry(entry_rel):
     print(f"[ENTRY] Target: {abs_entry} ({line_count} lines, {byte_count} bytes)")
 
     all_found = set(pyodide.code.find_imports(code))
-    runtime_hook_paths = []
     for _root, _dirs, _files in os.walk(_WORKSPACE_ROOT):
         _dirs[:] = [d for d in _dirs if d != "__pycache__" and not d.startswith(".")]
         for _fn in _files:
             if _fn.endswith(".py"):
                 _fp = os.path.normpath(os.path.join(_root, _fn))
-                if _fp == abs_entry:
-                    continue
-                _rel_ws = os.path.relpath(_fp, _WORKSPACE_ROOT).replace("\\", "/")
-                if _rel_ws in ("runtime/pyodide_hooks.py", "pyodide_hooks.py"):
-                    runtime_hook_paths.append(_fp)
-                    continue
-                try:
-                    with tokenize.open(_fp) as _sfp:
-                        all_found.update(pyodide.code.find_imports(_sfp.read()))
-                except Exception:
-                    pass
-    if any(p.split(".")[0] == "runtime" for p in all_found):
-        for _fp in runtime_hook_paths:
-            try:
-                with tokenize.open(_fp) as _sfp:
-                    all_found.update(pyodide.code.find_imports(_sfp.read()))
-            except Exception:
-                pass
+                if _fp != abs_entry:
+                    try:
+                        with tokenize.open(_fp) as _sfp:
+                            all_found.update(pyodide.code.find_imports(_sfp.read()))
+                    except Exception:
+                        pass
     found = sorted(all_found)
     root_imports = sorted({p.split(".")[0] for p in found if p})
     local_mods = [r for r in root_imports if _is_local_mod(r, entry_dir)]
@@ -1730,17 +1757,32 @@ async def _run_entry(entry_rel):
             print(f"[DEPS] Pyodide package loader note: {e}")
 
     still_missing = [p for p in missing if not _is_mod_available(p)]
-    for p in still_missing:
-        if _stop_requested: break
-        pkg_name = PKG.get(p, p)
-        try:
-            t_mp = time.perf_counter()
-            print(f"[DEPS] Fetching wheel '{pkg_name}' via micropip...")
-            await _ORIG_MICROPIP_INSTALL(pkg_name)
-            importlib.invalidate_caches()
-            print(f"[DEPS] Installed '{pkg_name}' in {(time.perf_counter() - t_mp)*1000:.0f}ms")
-        except Exception as e:
-            sys.stderr.write(f"[DEPS] Failed to install '{pkg_name}': {e}\n")
+    if still_missing and not _stop_requested:
+        batch_pkgs = list(dict.fromkeys(PKG.get(p, p) for p in still_missing))
+        batch_ok = False
+        if len(batch_pkgs) > 1:
+            try:
+                t_mp = time.perf_counter()
+                print(f"[DEPS] Fetching {len(batch_pkgs)} wheel(s) via micropip: {', '.join(batch_pkgs)}...")
+                await _ORIG_MICROPIP_INSTALL(batch_pkgs)
+                importlib.invalidate_caches()
+                print(f"[DEPS] Installed {len(batch_pkgs)} wheel(s) in {(time.perf_counter() - t_mp)*1000:.0f}ms")
+                batch_ok = True
+            except Exception as e:
+                print(f"[DEPS] Batch micropip note ({e}); retrying individually...")
+        if not batch_ok:
+            for p in still_missing:
+                if _stop_requested: break
+                if _is_mod_available(p): continue
+                pkg_name = PKG.get(p, p)
+                try:
+                    t_mp = time.perf_counter()
+                    print(f"[DEPS] Fetching wheel '{pkg_name}' via micropip...")
+                    await _ORIG_MICROPIP_INSTALL(pkg_name)
+                    importlib.invalidate_caches()
+                    print(f"[DEPS] Installed '{pkg_name}' in {(time.perf_counter() - t_mp)*1000:.0f}ms")
+                except Exception as e:
+                    sys.stderr.write(f"[DEPS] Failed to install '{pkg_name}': {e}\n")
 
     if _stop_requested:
         return None
@@ -1804,148 +1846,19 @@ async def _run_entry(entry_rel):
     const IFRAME_HTML = `<!DOCTYPE html><html><head>
 <script src="https://unpkg.com/@tailwindcss/browser@4"><\/script>
 <style type="text/tailwindcss">@import "tailwindcss";</style>
-<style>*{margin:0;box-sizing:border-box}body{background:#000;color:#fff;overflow:hidden;width:100vw;height:100vh}#canvas{position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;outline:0}#o{position:fixed;inset:0;padding:12px;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;overflow:auto;pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,0.95);color:#e4e4e7;white-space:pre-wrap}#st{position:fixed;top:10px;right:12px;z-index:10;padding:4px 10px;border-radius:6px;background:rgba(24,24,27,0.8);border:1px solid #27272a;font:11px/1.35 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;color:#d4d4d8;pointer-events:none;backdrop-filter:blur(4px);display:none}</style>
-</head><body><canvas id="canvas" width="960" height="600" tabindex="-1"></canvas><pre id="o"></pre><div id="st"></div>
+<style>*{margin:0;box-sizing:border-box}body{background:#000;color:#fff;overflow:hidden;width:100vw;height:100vh}#canvas{position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;outline:0}#o{position:fixed;inset:0;padding:12px;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;overflow:auto;pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,0.95);color:#e4e4e7;white-space:pre-wrap}</style>
+</head><body><canvas id="canvas" width="960" height="600" tabindex="-1"></canvas><pre id="o"></pre>
 <script type="module">
 import * as Comlink from "https://cdn.jsdelivr.net/npm/comlink@4.4.2/+esm";
-const canvas=document.getElementById("canvas"), o=document.getElementById("o"), st=document.getElementById("st"), W="/workspace";
+const canvas=document.getElementById("canvas"), o=document.getElementById("o"), W="/workspace";
 window.canvas = canvas;
 window.c = canvas;
-const baseHeadNodes = new Set([...document.head.children]);
 let py=null, pyP=null, bootCode="", intBuf=null, onLog=null, onErr=null;
 let stopped=false, tracking=false, currentEpoch=0, isColdBoot=false, bootT0=performance.now();
 
 try { localStorage.getItem("__t"); } catch {
   const ms = () => { let s = {}; return { getItem: k => Object.hasOwn(s, k) ? s[k] : null, setItem: (k, v) => { s[k] = String(v); }, removeItem: k => { delete s[k]; }, clear: () => { s = {}; }, key: i => Object.keys(s)[i] ?? null, get length() { return Object.keys(s).length; } }; };
   try { Object.defineProperty(window, "localStorage", { value: ms(), configurable: true }); Object.defineProperty(window, "sessionStorage", { value: ms(), configurable: true }); } catch {}
-}
-
-const VFS_ORIGIN = "https://vfs.local", VFS_BASE = "https://vfs.local/";
-const vfsMap = new Map(), vfsBlobCache = new Map();
-const MIME_MAP = ${JSON.stringify(FSUtils.ALL_MIME)};
-const getMimeForPath = (p) => MIME_MAP[(p.split(".").pop() || "").toLowerCase()] || "application/octet-stream";
-
-const OrigURL = window.URL;
-const origCreateObjURL = OrigURL.createObjectURL.bind(OrigURL);
-const origRevokeObjURL = OrigURL.revokeObjectURL.bind(OrigURL);
-class PatchedURL extends OrigURL {
-  constructor(url, base) {
-    if (base !== undefined) {
-      const b = typeof base === "string" ? base : String(base?.href ?? base);
-      if (b.startsWith("about:")) base = VFS_BASE;
-    }
-    super(url, base);
-  }
-}
-PatchedURL.createObjectURL = origCreateObjURL;
-PatchedURL.revokeObjectURL = origRevokeObjURL;
-window.URL = PatchedURL;
-
-const isRelLike = (s) => typeof s === "string" && s.length > 0 && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(s);
-const lookupVfs = (rawUrl) => {
-  if (!rawUrl || typeof rawUrl !== "string") return null;
-  let parsed = null;
-  try {
-    if (isRelLike(rawUrl)) parsed = new OrigURL(rawUrl, VFS_BASE);
-    else if (rawUrl.startsWith(VFS_ORIGIN)) parsed = new OrigURL(rawUrl);
-  } catch { return null; }
-  if (!parsed || parsed.origin !== VFS_ORIGIN) return null;
-  let p = decodeURIComponent(parsed.pathname).replace(/^\/+/, "");
-  if (p.startsWith("workspace/")) p = p.slice("workspace/".length);
-  if (vfsMap.has(p)) return { key: p, item: vfsMap.get(p), url: parsed.href };
-  return { key: p, item: null, url: parsed.href };
-};
-
-const getVfsBlobUrl = (rawUrl) => {
-  const hit = lookupVfs(rawUrl);
-  if (!hit?.item) return null;
-  if (!vfsBlobCache.has(hit.key)) {
-    vfsBlobCache.set(hit.key, origCreateObjURL(new Blob([hit.item.bytes], { type: hit.item.mime })));
-  }
-  return vfsBlobCache.get(hit.key);
-};
-
-const origFetch = window.fetch.bind(window);
-window.fetch = async (input, init) => {
-  const rawUrl = typeof input === "string" ? input : (input instanceof URL ? input.href : (input?.url || String(input)));
-  const hit = lookupVfs(rawUrl);
-  if (hit) {
-    if (hit.item) {
-      const res = new Response(hit.item.bytes, { status: 200, statusText: "OK", headers: { "Content-Type": hit.item.mime } });
-      try { Object.defineProperty(res, "url", { value: hit.url }); } catch {}
-      return res;
-    }
-    return new Response("Not Found", { status: 404, statusText: "Not Found" });
-  }
-  return origFetch(input, init);
-};
-
-const origXHROpen = XMLHttpRequest.prototype.open;
-const origXHRSend = XMLHttpRequest.prototype.send;
-XMLHttpRequest.prototype.open = function(method, url, asyncFlag = true, ...rest) {
-  const hit = lookupVfs(String(url || ""));
-  if (hit) { this.__vfsHit = hit; this.__vfsAsync = asyncFlag !== false; return; }
-  this.__vfsHit = null;
-  return origXHROpen.call(this, method, url, asyncFlag, ...rest);
-};
-XMLHttpRequest.prototype.send = function(...args) {
-  if (this.__vfsHit) {
-    const xhr = this, hit = this.__vfsHit;
-    const done = () => {
-      const ok = Boolean(hit.item), rt = xhr.responseType || "";
-      let val = null, txt = "";
-      if (ok) {
-        if (rt === "arraybuffer") val = hit.item.bytes.buffer.slice(0);
-        else if (rt === "blob") val = new Blob([hit.item.bytes], { type: hit.item.mime });
-        else if (rt === "json") { try { val = JSON.parse(new TextDecoder().decode(hit.item.bytes)); } catch {} }
-        else { txt = new TextDecoder().decode(hit.item.bytes); val = txt; }
-      }
-      for (const [k, v] of [["readyState", 4], ["status", ok ? 200 : 404], ["statusText", ok ? "OK" : "Not Found"], ["responseURL", hit.url], ["response", val], ["responseText", txt]]) {
-        try { Object.defineProperty(xhr, k, { configurable: true, get: () => v }); } catch {}
-      }
-      xhr.dispatchEvent(new Event("readystatechange"));
-      xhr.dispatchEvent(new ProgressEvent("load"));
-      xhr.dispatchEvent(new ProgressEvent("loadend"));
-    };
-    if (this.__vfsAsync === false) done();
-    else queueMicrotask(done);
-    return;
-  }
-  return origXHRSend.apply(this, args);
-};
-
-const origSetAttr = Element.prototype.setAttribute;
-Element.prototype.setAttribute = function(name, value) {
-  if ((name === "href" || name === "src") && typeof value === "string") {
-    const tag = this.tagName;
-    if (tag === "LINK" || tag === "SCRIPT" || tag === "IMG" || tag === "AUDIO" || tag === "VIDEO" || tag === "SOURCE") {
-      const bu = getVfsBlobUrl(value);
-      if (bu) value = bu;
-    }
-  }
-  return origSetAttr.call(this, name, value);
-};
-
-for (const [Proto, prop] of [
-  [window.HTMLLinkElement?.prototype, "href"],
-  [window.HTMLScriptElement?.prototype, "src"],
-  [window.HTMLImageElement?.prototype, "src"],
-  [window.HTMLMediaElement?.prototype, "src"],
-  [window.HTMLSourceElement?.prototype, "src"]
-]) {
-  if (!Proto) continue;
-  const desc = Object.getOwnPropertyDescriptor(Proto, prop);
-  if (desc?.configurable && desc.set && desc.get) {
-    try {
-      Object.defineProperty(Proto, prop, {
-        configurable: true, enumerable: desc.enumerable, get: desc.get,
-        set(val) {
-          if (typeof val === "string") { const bu = getVfsBlobUrl(val); if (bu) val = bu; }
-          return desc.set.call(this, val);
-        }
-      });
-    } catch {}
-  }
 }
 
 const sendHostLog = (level, msg) => {
@@ -1986,12 +1899,83 @@ window.addEventListener("unhandledrejection", (e) => {
   sendHostLog("PY_PROMISE_ERR", r?.stack || r?.message || String(r));
 });
 
+const origURL = URL.createObjectURL.bind(URL);
+${Bundler.VFS_BRIDGE_SCRIPT}
+
+const origFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const rawUrl = typeof input === "string" ? input : (input instanceof URL ? input.href : (input?.url || String(input)));
+  const vfsKey = __vfsResolveKey(rawUrl, __vfsFiles);
+  if (vfsKey) return __vfsMakeResponse(vfsKey);
+  return origFetch(input, init);
+};
+
+if (typeof XMLHttpRequest !== "undefined") {
+  const origOpen = XMLHttpRequest.prototype.open;
+  const origSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+    this.__xhrUrl = String(url || "");
+    return origOpen.call(this, method, url, ...rest);
+  };
+  XMLHttpRequest.prototype.send = function(...args) {
+    const vfsKey = __vfsResolveKey(this.__xhrUrl, __vfsFiles);
+    if (vfsKey) {
+      const item = __vfsFiles.get(vfsKey);
+      const bytes = __vfsBytes(item);
+      const text = item.isBinary ? new TextDecoder().decode(bytes) : (item.content || "");
+      const rt = this.responseType || "";
+      const respVal = rt === "arraybuffer" ? bytes.buffer : rt === "blob" ? new Blob([bytes], { type: __vfsGuessMime(vfsKey) }) : rt === "json" ? JSON.parse(text) : text;
+      queueMicrotask(() => {
+        try {
+          Object.defineProperty(this, "readyState", { value: 4, configurable: true });
+          Object.defineProperty(this, "status", { value: 200, configurable: true });
+          Object.defineProperty(this, "statusText", { value: "OK", configurable: true });
+          Object.defineProperty(this, "responseText", { value: text, configurable: true });
+          Object.defineProperty(this, "response", { value: respVal, configurable: true });
+        } catch {}
+        this.dispatchEvent(new Event("readystatechange"));
+        this.dispatchEvent(new ProgressEvent("load"));
+        this.dispatchEvent(new ProgressEvent("loadend"));
+      });
+      return;
+    }
+    return origSend.apply(this, args);
+  };
+}
+
 const origST = window.setTimeout.bind(window), origCT = window.clearTimeout.bind(window);
 const origSI = window.setInterval.bind(window), origCI = window.clearInterval.bind(window);
 const origRAF = window.requestAnimationFrame.bind(window), origCAF = window.cancelAnimationFrame.bind(window);
 const origAddEL = EventTarget.prototype.addEventListener, origRemEL = EventTarget.prototype.removeEventListener;
-const intervals = new Set(), rafs = new Set(), timeouts = new Set(), listeners = [];
+const intervals = new Set(), rafs = new Set(), timeouts = new Set(), listeners = [], observers = new Set(), headNodes = new Set();
 const audioContexts = new Set(), audioNodes = new Set(), sourceNodes = new Set(), mediaElements = new Set();
+
+for (const ObsName of ["ResizeObserver", "MutationObserver", "IntersectionObserver"]) {
+  const OrigObs = window[ObsName];
+  if (typeof OrigObs === "function") {
+    const PatchedObs = function(...args) {
+      const inst = new OrigObs(...args);
+      if (tracking) observers.add(inst);
+      return inst;
+    };
+    PatchedObs.prototype = OrigObs.prototype;
+    window[ObsName] = PatchedObs;
+  }
+}
+
+for (const mName of ["appendChild", "append", "prepend", "insertBefore"]) {
+  const origMethod = HTMLHeadElement.prototype[mName];
+  if (typeof origMethod === "function") {
+    HTMLHeadElement.prototype[mName] = function(...args) {
+      if (tracking && this === document.head) {
+        for (const a of args) {
+          if (a && typeof a === "object" && a.nodeType === 1) headNodes.add(a);
+        }
+      }
+      return origMethod.apply(this, args);
+    };
+  }
+}
 
 const OrigAudioContext = window.AudioContext || window.webkitAudioContext;
 if (OrigAudioContext) {
@@ -2156,6 +2140,10 @@ function cleanupRuntime() {
   rafs.clear();
   for (const id of timeouts) origCT(id);
   timeouts.clear();
+  for (const obs of observers) {
+    try { obs.disconnect(); } catch {}
+  }
+  observers.clear();
   for (const { target, type, fn, opts } of listeners.splice(0)) {
     try { origRemEL.call(target, type, fn, opts); } catch {}
   }
@@ -2168,23 +2156,18 @@ function cleanupRuntime() {
       }
     }
   }
-  for (const ch of [...document.head.children]) {
-    if (!baseHeadNodes.has(ch)) {
-      try { ch.remove(); } catch {}
-    }
+  for (const node of headNodes) {
+    try { node.remove(); } catch {}
   }
+  headNodes.clear();
   for (const ch of [...document.body.children]) {
-    if (ch !== canvas && ch !== o && ch !== st && ch.tagName !== "SCRIPT") {
+    if (ch !== canvas && ch !== o && ch.tagName !== "SCRIPT") {
       try { ch.remove(); } catch {}
     }
   }
-  st.textContent = "";
-  st.style.cssText = "";
-  st.style.display = "none";
-  o.style.cssText = "";
-  canvas.width = 960;
-  canvas.height = 600;
-  canvas.style.cssText = "";
+  for (const k of ["_arenaDrawEntities", "_arenaGeometricCostField", "_arenaSolveDvo", "_arenaEvaluateAperture", "__arenaPerf"]) {
+    try { delete window[k]; } catch { window[k] = undefined; }
+  }
   const ctx2d = canvas.getContext("2d");
   if (ctx2d) {
     ctx2d.setTransform(1, 0, 0, 1, 0, 0);
@@ -2194,6 +2177,23 @@ function cleanupRuntime() {
 }
 
 canvas.onpointerdown = () => canvas.focus();
+
+async function loadPyodideWithFallback() {
+  const urls = [
+    "https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs",
+    "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/pyodide.mjs"
+  ];
+  let lastErr;
+  for (const u of urls) {
+    try {
+      const mod = await import(u);
+      return { loadPyodide: mod.loadPyodide, indexURL: u.slice(0, u.lastIndexOf("/") + 1), url: u };
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr;
+}
 
 async function ensurePy() {
   if (pyP) return pyP;
@@ -2207,14 +2207,14 @@ async function ensurePy() {
     bootStep("ENV", "Host: " + (navigator.platform || "Web") + " | Threads: " + cores + " | RAM: " + mem + " | COI: " + Boolean(window.crossOriginIsolated));
     bootStep("ENV", "Display: #canvas (" + canvas.width + "x" + canvas.height + ") | 2D: true | WebGL2: " + hasWebGL2 + " | WebAudio: " + Boolean(OrigAudioContext));
     bootStep("ENV", "Interrupts: " + (intBuf ? "SharedArrayBuffer SIGINT (1-byte hardware interrupt)" : "Cooperative async/sleep yield fallback"));
-    bootStep("NET", "Importing Pyodide v314.0.7 ESM bootstrapper from cdn.jsdelivr.net...");
+    bootStep("NET", "Importing Pyodide ESM bootstrapper from cdn.jsdelivr.net...");
 
     const tImport = performance.now();
-    const { loadPyodide } = await import("https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide.mjs");
-    bootStep("NET", "ESM loader fetched in " + (performance.now() - tImport).toFixed(0) + "ms. Downloading & compiling CPython WASM + stdlib...");
+    const { loadPyodide, indexURL, url: loadedFrom } = await loadPyodideWithFallback();
+    bootStep("NET", "ESM loader fetched in " + (performance.now() - tImport).toFixed(0) + "ms (" + loadedFrom + "). Downloading & compiling CPython WASM + stdlib...");
 
     const tWasm = performance.now();
-    py = await loadPyodide({ stdout: s => log(s), stderr: s => log(s, true) });
+    py = await loadPyodide({ indexURL, stdout: s => log(s), stderr: s => log(s, true) });
     const heapMb = py._module?.HEAPU8 ? (py._module.HEAPU8.byteLength / 1048576).toFixed(1) + " MB" : "initialized";
     bootStep("WASM", "CPython WebAssembly VM instantiated in " + (performance.now() - tWasm).toFixed(0) + "ms (Initial WASM Heap: " + heapMb + ")");
 
@@ -2245,17 +2245,21 @@ async function ensurePy() {
     return py;
   })();
 }
+
 Comlink.expose({
   configure(b, out, err, sb) { bootCode = b; onLog = out; onErr = err; if (sb) intBuf = new Uint8Array(sb); },
-  async sync(files) {
+  async sync(files, jsModules = {}) {
     const wasLoaded = Boolean(py);
     const p = await ensurePy();
     stopped = true; tracking = false;
     try { p.runPython("_reset_workspace()"); } catch {}
     cleanupRuntime();
-    for (const u of vfsBlobCache.values()) { try { origRevokeObjURL(u); } catch {} }
-    vfsBlobCache.clear();
-    vfsMap.clear();
+    for (const u of __vfsJsUrls.values()) {
+      try { URL.revokeObjectURL(u); } catch {}
+    }
+    __vfsJsUrls.clear();
+    __vfsFiles.clear();
+
     if (wasLoaded && !isColdBoot) {
       bootT0 = performance.now();
       o.textContent = "╔══════════════════════════════════════════════════════════════╗\\n║         PYODIDE PYTHON RUNTIME — WARM RELOAD SESSION         ║\\n╚══════════════════════════════════════════════════════════════╝\\n";
@@ -2266,17 +2270,26 @@ Comlink.expose({
     let totalBytes = 0;
     const summary = [];
     for (const { name, content } of files) {
-      const normName = name.replace(/^\/+/, "");
-      const full = W + "/" + normName, d = full.slice(0, full.lastIndexOf("/"));
+      const full = W + "/" + name, d = full.slice(0, full.lastIndexOf("/"));
       if (d) try { p.FS.mkdirTree(d); } catch {}
-      const u8 = typeof content === "string" ? new TextEncoder().encode(content) : (content instanceof Uint8Array ? content : new Uint8Array(content || 0));
+      const isText = typeof content === "string";
+      const u8 = isText ? new TextEncoder().encode(content) : content;
       const sz = u8.byteLength || 0;
       totalBytes += sz;
-      summary.push(normName + " (" + sz + " B)");
+      summary.push(name + " (" + sz + " B)");
       p.FS.writeFile(full, u8);
-      vfsMap.set(normName, { bytes: u8, mime: getMimeForPath(normName) });
+      if (isText) {
+        __vfsFiles.set(name, { isBinary: false, content });
+      } else {
+        let binStr = "";
+        for (let i = 0; i < u8.length; i += 0x8000) binStr += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+        __vfsFiles.set(name, { isBinary: true, content: btoa(binStr) });
+      }
     }
-    bootStep("VFS", "Mounted " + files.length + " file(s) (" + (totalBytes / 1024).toFixed(2) + " KB) into /workspace: " + summary.join(", "));
+    for (const [k, code] of Object.entries(jsModules || {})) {
+      __vfsJsUrls.set(k, origURL(new Blob([code], { type: "application/javascript" })));
+    }
+    bootStep("VFS", "Mounted " + files.length + " file(s) (" + (totalBytes / 1024).toFixed(2) + " KB) into /workspace" + (__vfsJsUrls.size ? " + " + __vfsJsUrls.size + " JS module(s)" : ""));
   },
   async runFile(entry) {
     if (intBuf) intBuf[0] = 0;
@@ -2348,12 +2361,12 @@ Comlink.expose({
 
     const escapeHtml = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-    function generateStandaloneHtml(entryName, files) {
+    function generateStandaloneHtml(entryName, files, jsModules = {}) {
       const safeTitle = escapeHtml(entryName);
       const safeEntryJson = FSUtils.safeJson(entryName);
       const serializedFiles = FSUtils.safeJson(files);
+      const serializedJsModules = FSUtils.safeJson(jsModules);
       const serializedBoot = FSUtils.safeJson(PYTHON_BOOT_CODE);
-      const serializedMime = FSUtils.safeJson(FSUtils.ALL_MIME);
       return `<!DOCTYPE html><html lang="en" class="bg-black text-zinc-100"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>${safeTitle} - Standalone</title><script src="https://unpkg.com/@tailwindcss/browser@4"><\/script><style type="text/tailwindcss">@import "tailwindcss";</style><style>*{margin:0;box-sizing:border-box}html,body{width:100vw;height:100vh;overflow:hidden;background:#000;color:#fff}#canvas{position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain;outline:0}#o{position:fixed;inset:0;padding:12px;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;overflow:auto;pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,0.95);color:#e4e4e7;white-space:pre-wrap}</style></head><body class="w-screen h-screen overflow-hidden bg-black text-zinc-100 font-mono"><canvas id="canvas" width="960" height="600" tabindex="-1"></canvas><pre id="o"></pre><div id="st" class="fixed top-2.5 right-3 z-10 px-2.5 py-1 rounded bg-zinc-900/80 border border-zinc-800 text-[11px] text-zinc-300 pointer-events-none backdrop-blur-sm">Booting Pyodide...</div><script type="module">
 const st=document.getElementById("st"), o=document.getElementById("o"), canvas=document.getElementById("canvas"), t0=performance.now();
 window.canvas = canvas;
@@ -2363,36 +2376,21 @@ try { localStorage.getItem("__t"); } catch {
   const ms = () => { let s = {}; return { getItem: k => Object.hasOwn(s, k) ? s[k] : null, setItem: (k, v) => { s[k] = String(v); }, removeItem: k => { delete s[k]; }, clear: () => { s = {}; }, key: i => Object.keys(s)[i] ?? null, get length() { return Object.keys(s).length; } }; };
   try { Object.defineProperty(window, "localStorage", { value: ms(), configurable: true }); Object.defineProperty(window, "sessionStorage", { value: ms(), configurable: true }); } catch {}
 }
-const MIME_MAP=${serializedMime}, vfsMap=new Map(), vfsBlobCache=new Map();
-const VFS_ORIGIN="https://vfs.local", VFS_BASE="https://vfs.local/";
-const getMime=(p)=>MIME_MAP[(p.split(".").pop()||"").toLowerCase()]||"application/octet-stream";
-const OrigURL=window.URL, origCreateObjURL=OrigURL.createObjectURL.bind(OrigURL);
-window.URL=class extends OrigURL{constructor(u,b){if(b!==undefined){const s=typeof b==="string"?b:String(b?.href??b);if(s.startsWith("about:")||s.startsWith("file:"))b=VFS_BASE;}super(u,b);}};
-window.URL.createObjectURL=origCreateObjURL;
-const isRel=(s)=>typeof s==="string"&&s.length>0&&!/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(s);
-const lookupVfs=(raw)=>{
-  if(!raw||typeof raw!=="string")return null;
-  let parsed=null;
-  try{if(isRel(raw))parsed=new OrigURL(raw,VFS_BASE);else if(raw.startsWith(VFS_ORIGIN))parsed=new OrigURL(raw);}catch{return null;}
-  if(!parsed||parsed.origin!==VFS_ORIGIN)return null;
-  let p=decodeURIComponent(parsed.pathname).replace(/^\/+/,"");
-  if(p.startsWith("workspace/"))p=p.slice(10);
-  return vfsMap.has(p)?{key:p,item:vfsMap.get(p),url:parsed.href}:null;
-};
-const getVfsBlob=(raw)=>{const h=lookupVfs(raw);if(!h)return null;if(!vfsBlobCache.has(h.key))vfsBlobCache.set(h.key,origCreateObjURL(new Blob([h.item.bytes],{type:h.item.mime})));return vfsBlobCache.get(h.key);};
-const origFetch=window.fetch.bind(window);
-window.fetch=async(input,init)=>{
-  const u=typeof input==="string"?input:(input instanceof URL?input.href:(input?.url||String(input)));
-  const h=lookupVfs(u);
-  if(h){const r=new Response(h.item.bytes,{status:200,statusText:"OK",headers:{"Content-Type":h.item.mime}});try{Object.defineProperty(r,"url",{value:h.url});}catch{}return r;}
-  return origFetch(input,init);
-};
-const origSetAttr=Element.prototype.setAttribute;
-Element.prototype.setAttribute=function(n,v){if((n==="href"||n==="src")&&typeof v==="string"){const t=this.tagName;if(t==="LINK"||t==="SCRIPT"||t==="IMG"||t==="AUDIO"||t==="VIDEO"||t==="SOURCE"){const b=getVfsBlob(v);if(b)v=b;}}return origSetAttr.call(this,n,v);};
-for(const [P,pr] of [[window.HTMLLinkElement?.prototype,"href"],[window.HTMLScriptElement?.prototype,"src"],[window.HTMLImageElement?.prototype,"src"],[window.HTMLMediaElement?.prototype,"src"],[window.HTMLSourceElement?.prototype,"src"]]){
-  if(!P)continue;const d=Object.getOwnPropertyDescriptor(P,pr);
-  if(d?.configurable&&d.set&&d.get)try{Object.defineProperty(P,pr,{configurable:true,enumerable:d.enumerable,get:d.get,set(v){if(typeof v==="string"){const b=getVfsBlob(v);if(b)v=b;}return d.set.call(this,v);}});}catch{}
+const origURL = URL.createObjectURL.bind(URL);
+${Bundler.VFS_BRIDGE_SCRIPT}
+const files=${serializedFiles};
+const jsModules=${serializedJsModules};
+for (const f of files) __vfsFiles.set(f.name, { isBinary: f.isBinary, content: f.content });
+for (const [k, code] of Object.entries(jsModules)) {
+  __vfsJsUrls.set(k, origURL(new Blob([code], { type: "application/javascript" })));
 }
+const origFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const rawUrl = typeof input === "string" ? input : (input instanceof URL ? input.href : (input?.url || String(input)));
+  const vfsKey = __vfsResolveKey(rawUrl, __vfsFiles);
+  if (vfsKey) return __vfsMakeResponse(vfsKey);
+  return origFetch(input, init);
+};
 const print=(m)=>{ o.append(String(m ?? "") + "\\n"); if (o.textContent.length > 250000) o.textContent = "...[truncated]...\\n" + o.textContent.slice(-200000); o.scrollTop=o.scrollHeight; };
 const boot=(tag,m)=>{ const dt="+"+(performance.now()-t0).toFixed(0)+"ms"; st.textContent="["+tag+"] "+m; print("["+dt+"] ["+tag+"] "+m); };
 async function loadPyodideRuntime(){
@@ -2422,10 +2420,8 @@ async function init(){
     await pyodide.loadPackage(["micropip"]);
     pyodide.runPython(${serializedBoot});
     try{ pyodide.runPython("_reset_workspace()"); }catch{}
-    const files=${serializedFiles};
     for(const f of files){
-      const normName=f.name.replace(/^\/+/,"");
-      const full="/workspace/"+normName;
+      const full="/workspace/"+f.name;
       const d=full.slice(0,full.lastIndexOf("/")); if(d) try{pyodide.FS.mkdirTree(d)}catch{}
       let data;
       if(f.isBinary){
@@ -2437,7 +2433,6 @@ async function init(){
         data=new TextEncoder().encode(f.content);
       }
       pyodide.FS.writeFile(full, data);
-      vfsMap.set(normName, { bytes: data, mime: getMime(normName) });
     }
     boot("VFS", "Mounted "+files.length+" workspace file(s)");
     st.style.display="none";
@@ -2482,7 +2477,7 @@ init();
         name: "TypeScript Neon Physics & Synth",
         lang: "TypeScript",
         entry: "main.ts",
-        url: encodeDataUrl("text/typescript", 
+        url: encodeDataUrl("text/typescript",
 `interface Ball {
   x: number;
   y: number;
@@ -2572,7 +2567,7 @@ requestAnimationFrame(loop);
         name: "Python Neon Physics & Synth",
         lang: "Python",
         entry: "main.py",
-        url: encodeDataUrl("text/x-python", 
+        url: encodeDataUrl("text/x-python",
 `import asyncio, math, random, js
 from pyodide.ffi import create_proxy
 ctx = canvas.getContext("2d")
@@ -2618,13 +2613,13 @@ while True:
         ctx.fillStyle = f"hsl({b['hue']}, 90%, 60%)"
         ctx.fill()
     await asyncio.sleep(1 / 60)
-`, "main.py")        
+`, "main.py")
       }
     ];
 
     const IGNORED_DIR_NAMES = new Set([
       "node_modules", ".git", "dist", "build", ".next", "coverage", "out",
-      ".vscode", ".idea", "__pycache__", "__macosx", ".venv", "venv", ".pytest_cache", ".mypy_cache"
+      ".vscode", ".idea", "__pycache__", "__macosx", ".venv", "venv"
     ]);
     const PROJECT_MARKER_FILES = new Set([
       "index.html", "index.htm", "main.py", "app.py", "index.py", "run.py",
@@ -2635,8 +2630,7 @@ while True:
       "src", "lib", "app", "public", "assets", "static", "styles", "css",
       "js", "ts", "components", "utils", "helpers", "modules", "scripts",
       "data", "media", "fonts", "images", "img", "audio", "sounds", "shaders", "models",
-      "runtime", "core", "engine", "world", "physics", "rendering", "render", "ui", "ai",
-      "pkg", "packages", "config", "resources", "res"
+      "runtime", "tools", "docs", "tests", "core", "engine", "world", "ai", "physics", "rendering", "ui"
     ]);
     const ENTRY_PRIORITY = [
       "index.html", "index.htm", "main.py", "index.tsx", "app.tsx", "main.tsx",
@@ -2891,7 +2885,7 @@ while True:
       }
     }
 
-    async function scanDirRecursive(dirUrl, relPrefix = "", depth = 0, maxDepth = 8, visited = new Set()) {
+    async function scanDirRecursive(dirUrl, relPrefix = "", depth = 0, maxDepth = 4, visited = new Set()) {
       const cleanDir = dirUrl.replace(/\/+$/, "");
       if (depth > maxDepth || visited.has(cleanDir)) return [];
       visited.add(cleanDir);
@@ -2928,8 +2922,9 @@ while True:
 
       if (isProjectRoot) {
         const projectFileUrls = files.map((f) => f.url);
+        const pkgDepthLimit = Math.max(maxDepth + 4, depth + 6);
         for (const sd of subdirs) {
-          projectFileUrls.push(...await collectAllFilesInProjectDir(sd.url, visited, depth + 1, maxDepth));
+          projectFileUrls.push(...await collectAllFilesInProjectDir(sd.url, visited, depth + 1, pkgDepthLimit));
         }
         const relPaths = projectFileUrls.map((u) => {
           const r = new URL(u, window.location.href).href;
@@ -3006,17 +3001,6 @@ while True:
       });
     }
 
-    function extractManifestPaths(text = "") {
-      const out = new Set();
-      const re = /(['"`])((?:\.\/)?[a-zA-Z0-9_.\-/]+\.(?:py|pyi|css|js|mjs|ts|tsx|jsx|json|txt|md|svg|png|jpe?g|webp|wasm|html?|toml|ya?ml))\1/gi;
-      let m;
-      while ((m = re.exec(text)) !== null) {
-        const p = FSUtils.sanitizePath(m[2]);
-        if (p && !p.startsWith("http")) out.add(p);
-      }
-      return [...out];
-    }
-
     async function loadProjectFiles(project) {
       if (Array.isArray(project.files) && project.files.length) {
         if (project.files[0]?.content !== undefined) {
@@ -3046,15 +3030,11 @@ while True:
         return extractZipEntries(u8);
       }
 
-      let targetUrls = Array.isArray(project.urls) && project.urls.length
+      const targetUrls = Array.isArray(project.urls) && project.urls.length
         ? project.urls
         : project.url
           ? [project.url]
           : [];
-
-      if (!targetUrls.length && project.baseUrl) {
-        targetUrls = await collectAllFilesInProjectDir(project.baseUrl, new Set());
-      }
 
       const baseHref = project.baseUrl
         ? new URL(`${project.baseUrl.replace(/\/+$/, "")}/`, window.location.href).href
@@ -3085,7 +3065,7 @@ while True:
         for (const el of doc.querySelectorAll("script[src], link[rel~='stylesheet'][href]")) {
           const ref = el.getAttribute("src") || el.getAttribute("href");
           if (!ref || /^(?:https?:|data:|blob:|\/\/)/i.test(ref)) continue;
-          const relName = FSUtils.sanitizePath(FSUtils.splitQuery(ref).cleanPath);
+          const relName = FSUtils.sanitizePath(ref);
           if (relName && !existing.has(relName)) {
             existing.add(relName);
             linked.push({ relName, url: new URL(ref, base).href });
@@ -3103,30 +3083,43 @@ while True:
         )).filter(Boolean);
         fetched.push(...extras);
 
-        const manifestCandidates = new Set();
-        for (const extra of extras) {
-          if (/(?:manifest|boot)\.(?:[jt]s|json)$/i.test(extra.name)) {
-            for (const p of extractManifestPaths(FSUtils.toStr(extra.content))) {
-              if (!existing.has(p)) {
-                existing.add(p);
-                manifestCandidates.add(p);
+        // If this HTML project uses a workspace manifest / Pyodide booter, fetch workspace files too
+        const hasBootOrManifest = extras.some((f) => /(?:boot|workspace-manifest)\.js$/i.test(f.name))
+          || /(?:boot|workspace-manifest)\.js/i.test(htmlContent);
+        if (hasBootOrManifest) {
+          const tryAddRel = async (relPath) => {
+            const clean = FSUtils.sanitizePath(relPath);
+            if (!clean || existing.has(clean)) return null;
+            existing.add(clean);
+            try {
+              const content = await fetchRawUrl(new URL(clean, base).href, FSUtils.TEXT_EXTS.test(clean));
+              const entry = { name: clean, content };
+              fetched.push(entry);
+              return entry;
+            } catch {
+              return null;
+            }
+          };
+
+          const manifestFile = extras.find((f) => /workspace-manifest\.js$/i.test(f.name))
+            || await tryAddRel("js/workspace-manifest.js");
+          if (manifestFile) {
+            const manifestSrc = FSUtils.toStr(manifestFile.content);
+            const wsBody = manifestSrc.includes("WORKSPACE_FILES") ? manifestSrc.split("WORKSPACE_FILES")[1] : manifestSrc;
+            const listed = [...wsBody.matchAll(/["']([^"']+\.[a-z0-9_]+)["']/gi)].map((m) => m[1]);
+            await Promise.all([...listed, "runtime/pyodide_hooks.py"].map(tryAddRel));
+
+            // Also discover any JS helper modules dynamically imported by Python files (e.g. /js/entity-renderer.js)
+            const extraJs = new Set();
+            for (const f of fetched) {
+              if (!FSUtils.isPy(f.name)) continue;
+              const pySrc = FSUtils.toStr(f.content);
+              for (const m of pySrc.matchAll(/['"](?:[^'"]*\/)?(js\/[a-zA-Z0-9_./-]+\.(?:js|mjs))['"]/g)) {
+                extraJs.add(m[1]);
               }
             }
+            if (extraJs.size) await Promise.all([...extraJs].map(tryAddRel));
           }
-        }
-        if (manifestCandidates.size) {
-          const manifestExtras = await Promise.all(
-            [...manifestCandidates].map(async (relName) => {
-              try {
-                const url = new URL(relName, base).href;
-                const content = await fetchRawUrl(url, FSUtils.TEXT_EXTS.test(relName));
-                return { name: relName, content };
-              } catch {
-                return null;
-              }
-            })
-          );
-          fetched.push(...manifestExtras.filter(Boolean));
         }
       }
 
@@ -3148,6 +3141,10 @@ while True:
     const findDefaultEntry = (files, preferred = "") => {
       if (preferred && files.some((f) => f.name === preferred)) return preferred;
       const cands = ["index.html", "main.py", "index.tsx", "app.tsx", "main.tsx", "app.py", "index.py", "run.py", "index.ts", "main.ts", "index.js", "main.js"];
+      for (const c of cands) {
+        const rootMatch = files.find((x) => x.name.toLowerCase() === c);
+        if (rootMatch) return rootMatch.name;
+      }
       for (const c of cands) {
         const f = files.find((x) => x.name.split("/").at(-1)?.toLowerCase() === c);
         if (f) return f.name;
@@ -3272,7 +3269,11 @@ while True:
 
         if (FSUtils.isPy(target.name)) {
           Logger.log(`Exporting standalone Python HTML for ${target.name}...`, "EXPORT");
-          const html = PythonRuntime.generateStandaloneHtml(target.name, await PythonRuntime.prepareFilesForStandalone(projectFiles));
+          const [preparedFiles, vfsJsModules] = await Promise.all([
+            PythonRuntime.prepareFilesForStandalone(projectFiles),
+            Bundler.prepareVfsJsModules(projectFiles, { isPyEntry: true })
+          ]);
+          const html = PythonRuntime.generateStandaloneHtml(target.name, preparedFiles, vfsJsModules);
           const fileName = `${target.name.split("/").pop().replace(/\.[^.]+$/, "") || "py_app"}.standalone.html`;
           triggerDownload(html, fileName);
         } else {
@@ -3321,11 +3322,14 @@ while True:
 
         const runTask = (async () => {
           try {
-            await PythonRuntime.iframeReadyPromise;
+            const [_, vfsJsModules] = await Promise.all([
+              PythonRuntime.iframeReadyPromise,
+              Bundler.prepareVfsJsModules(projectFiles, { isPyEntry: true })
+            ]);
             if (runId !== currentRunId) return;
             Logger.log(`Starting [${langLabel}] ${target.name} (${sizeKb} KB, ${projectFiles.length} workspace file(s))...`, "RUNTIME");
             const t0 = performance.now();
-            await PythonRuntime.pyApi.sync(projectFiles.map((f) => ({ name: f.name, content: f.content })));
+            await PythonRuntime.pyApi.sync(projectFiles.map((f) => ({ name: f.name, content: f.content })), vfsJsModules);
             if (runId !== currentRunId) return;
             await PythonRuntime.pyApi.runFile(target.name);
             if (runId !== currentRunId) return;
