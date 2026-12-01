@@ -472,7 +472,8 @@
       const __rewriteEvalImports = (code) => {
         if (typeof code !== "string" || !code.includes("import")) return code;
         const isIdent = (c) => /[a-zA-Z0-9_$]/.test(c || "");
-        let out = "", i = 0, mode = "code";
+        const reKw = /^(?:return|throw|case|delete|void|typeof|in|instanceof|new|else|do|await|yield)$/;
+        let out = "", i = 0, mode = "code", canRegex = true, inClass = false;
         const stack = [];
         while (i < code.length) {
           const ch = code[i], nx = code[i + 1];
@@ -481,35 +482,60 @@
           if (mode === "sq" || mode === "dq") {
             out += ch;
             if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
-            if ((mode === "sq" && ch === "'") || (mode === "dq" && ch === '"')) mode = "code";
+            if ((mode === "sq" && ch === "'") || (mode === "dq" && ch === '"')) { mode = "code"; canRegex = false; }
+            i++; continue;
+          }
+          if (mode === "re") {
+            out += ch;
+            if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
+            if (ch === "[") inClass = true;
+            else if (ch === "]") inClass = false;
+            else if (ch === "/" && !inClass) {
+              i++;
+              while (i < code.length && /[a-z]/i.test(code[i])) { out += code[i]; i++; }
+              mode = "code"; canRegex = false; continue;
+            }
             i++; continue;
           }
           if (mode === "tpl") {
             out += ch;
             if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
-            if (ch === "$" && nx === "{") { out += "{"; i += 2; stack.push("tpl"); mode = "code"; continue; }
-            if (ch === "\x60") mode = "code";
+            if (ch === "$" && nx === "{") { out += "{"; i += 2; stack.push("tpl"); mode = "code"; canRegex = true; continue; }
+            if (ch === "\x60") { mode = "code"; canRegex = false; }
             i++; continue;
           }
           if (ch === "/" && nx === "/") { out += "//"; i += 2; mode = "sl"; continue; }
           if (ch === "/" && nx === "*") { out += "/*"; i += 2; mode = "ml"; continue; }
+          if (ch === "/" && canRegex) { out += "/"; i++; mode = "re"; inClass = false; continue; }
           if (ch === "'") { out += ch; i++; mode = "sq"; continue; }
           if (ch === '"') { out += ch; i++; mode = "dq"; continue; }
           if (ch === "\x60") { out += ch; i++; mode = "tpl"; continue; }
-          if (ch === "{" && stack.length) { stack.push("brace"); out += ch; i++; continue; }
-          if (ch === "}" && stack.length) { const top = stack.pop(); out += ch; i++; if (top === "tpl") mode = "tpl"; continue; }
-          if (code.startsWith("import", i) && !isIdent(code[i - 1])) {
+          if (ch === "{" && stack.length) { stack.push("brace"); out += ch; i++; canRegex = true; continue; }
+          if (ch === "}" && stack.length) { const top = stack.pop(); out += ch; i++; if (top === "tpl") mode = "tpl"; else canRegex = true; continue; }
+          if (isIdent(ch)) {
+            let end = i + 1;
+            while (end < code.length && isIdent(code[end])) end++;
+            const word = code.slice(i, end);
             let p = i - 1;
             while (p >= 0 && /\s/.test(code[p])) p--;
-            if (code[p] !== ".") {
-              let j = i + 6;
+            if (word === "import" && code[p] !== ".") {
+              let j = end;
               while (j < code.length && /\s/.test(code[j])) j++;
               if (code[j] === "(") {
                 out += "globalThis.__vfsImport";
-                i += 6;
+                i = end;
+                canRegex = true;
                 continue;
               }
             }
+            out += word;
+            i = end;
+            canRegex = reKw.test(word);
+            continue;
+          }
+          if (!/\s/.test(ch)) {
+            if ((ch === "+" && nx === "+") || (ch === "-" && nx === "-")) { out += ch + nx; i += 2; canRegex = false; continue; }
+            canRegex = "([{,;:=?!&|^~+-*/%<>".includes(ch);
           }
           out += ch; i++;
         }
@@ -523,7 +549,8 @@
     const scanAndTransformJs = (code, { vfsMetaUrl = "", rewriteDynamic = false } = {}) => {
       if (!code || (!code.includes("import") && !vfsMetaUrl)) return code;
       const isIdent = (c) => /[a-zA-Z0-9_$]/.test(c || "");
-      let out = "", i = 0, mode = "code";
+      const reKw = /^(?:return|throw|case|delete|void|typeof|in|instanceof|new|else|do|await|yield)$/;
+      let out = "", i = 0, mode = "code", canRegex = true, inClass = false;
       const stack = [];
       while (i < code.length) {
         const ch = code[i], nx = code[i + 1];
@@ -532,23 +559,36 @@
         if (mode === "sq" || mode === "dq") {
           out += ch;
           if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
-          if ((mode === "sq" && ch === "'") || (mode === "dq" && ch === '"')) mode = "code";
+          if ((mode === "sq" && ch === "'") || (mode === "dq" && ch === '"')) { mode = "code"; canRegex = false; }
+          i++; continue;
+        }
+        if (mode === "re") {
+          out += ch;
+          if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
+          if (ch === "[") inClass = true;
+          else if (ch === "]") inClass = false;
+          else if (ch === "/" && !inClass) {
+            i++;
+            while (i < code.length && /[a-z]/i.test(code[i])) { out += code[i]; i++; }
+            mode = "code"; canRegex = false; continue;
+          }
           i++; continue;
         }
         if (mode === "tpl") {
           out += ch;
           if (ch === "\\" && nx !== undefined) { out += nx; i += 2; continue; }
-          if (ch === "$" && nx === "{") { out += "{"; i += 2; stack.push("tpl"); mode = "code"; continue; }
-          if (ch === "`") mode = "code";
+          if (ch === "$" && nx === "{") { out += "{"; i += 2; stack.push("tpl"); mode = "code"; canRegex = true; continue; }
+          if (ch === "\x60") { mode = "code"; canRegex = false; }
           i++; continue;
         }
         if (ch === "/" && nx === "/") { out += "//"; i += 2; mode = "sl"; continue; }
         if (ch === "/" && nx === "*") { out += "/*"; i += 2; mode = "ml"; continue; }
+        if (ch === "/" && canRegex) { out += "/"; i++; mode = "re"; inClass = false; continue; }
         if (ch === "'") { out += ch; i++; mode = "sq"; continue; }
         if (ch === '"') { out += ch; i++; mode = "dq"; continue; }
-        if (ch === "`") { out += ch; i++; mode = "tpl"; continue; }
-        if (ch === "{" && stack.length) { stack.push("brace"); out += ch; i++; continue; }
-        if (ch === "}" && stack.length) { const top = stack.pop(); out += ch; i++; if (top === "tpl") mode = "tpl"; continue; }
+        if (ch === "\x60") { out += ch; i++; mode = "tpl"; continue; }
+        if (ch === "{" && stack.length) { stack.push("brace"); out += ch; i++; canRegex = true; continue; }
+        if (ch === "}" && stack.length) { const top = stack.pop(); out += ch; i++; if (top === "tpl") mode = "tpl"; else canRegex = true; continue; }
 
         if (vfsMetaUrl && code.startsWith("import.meta.url", i) && !isIdent(code[i - 1]) && !isIdent(code[i + 15]) && code[i + 15] !== ".") {
           let p = i - 1;
@@ -556,27 +596,39 @@
           if (code[p] !== ".") {
             out += JSON.stringify(vfsMetaUrl);
             i += 15;
+            canRegex = false;
             continue;
           }
         }
-        if (rewriteDynamic && code.startsWith("import", i) && !isIdent(code[i - 1])) {
+        if (isIdent(ch)) {
+          let end = i + 1;
+          while (end < code.length && isIdent(code[end])) end++;
+          const word = code.slice(i, end);
           let p = i - 1;
           while (p >= 0 && /\s/.test(code[p])) p--;
-          if (code[p] !== ".") {
-            let j = i + 6;
+          if (rewriteDynamic && word === "import" && code[p] !== ".") {
+            let j = end;
             while (j < code.length && /\s/.test(code[j])) j++;
             if (code[j] === "(") {
               let k = j + 1;
               while (k < code.length && /\s/.test(code[k])) k++;
               const fc = code[k];
-              const isStaticLiteral = fc === "'" || fc === '"';
-              if (!isStaticLiteral) {
+              if (fc !== "'" && fc !== '"') {
                 out += "globalThis.__vfsImport";
-                i += 6;
+                i = end;
+                canRegex = true;
                 continue;
               }
             }
           }
+          out += word;
+          i = end;
+          canRegex = reKw.test(word);
+          continue;
+        }
+        if (!/\s/.test(ch)) {
+          if ((ch === "+" && nx === "+") || (ch === "-" && nx === "-")) { out += ch + nx; i += 2; canRegex = false; continue; }
+          canRegex = "([{,;:=?!&|^~+-*/%<>".includes(ch);
         }
         out += ch; i++;
       }
