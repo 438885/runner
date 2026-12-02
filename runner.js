@@ -380,7 +380,7 @@
   })();
   //#endregion
 
-//#region 5: TypeScriptAndBundlerModule
+  //#region 5: TypeScriptAndBundlerModule
   const Bundler = (() => {
     let esbuildInit = null;
 
@@ -546,7 +546,7 @@
       };
     `;
 
-    const scanAndTransformJs = (code, { vfsMetaUrl = "", rewriteDynamic = false } = {}) => {
+    const scanAndTransformJs = (code, { vfsMetaUrl = "", rewriteDynamic = false, rewriteLiteralDynamic = false } = {}) => {
       if (!code || (!code.includes("import") && !vfsMetaUrl)) return code;
       const isIdent = (c) => /[a-zA-Z0-9_$]/.test(c || "");
       const reKw = /^(?:return|throw|case|delete|void|typeof|in|instanceof|new|else|do|await|yield)$/;
@@ -613,7 +613,7 @@
               let k = j + 1;
               while (k < code.length && /\s/.test(code[k])) k++;
               const fc = code[k];
-              if (fc !== "'" && fc !== '"') {
+              if (rewriteLiteralDynamic || (fc !== "'" && fc !== '"')) {
                 out += "globalThis.__vfsImport";
                 i = end;
                 canRegex = true;
@@ -663,7 +663,7 @@
       return imps.join("\n") + "\nexport default async function __runWorker__(self,globalThis,postMessage,addEventListener,removeEventListener,close){\nlet onmessage=null,onerror=null;\n" + body + "\nif(typeof onmessage==='function'&&!self.onmessage)self.onmessage=onmessage;\nif(typeof onerror==='function'&&!self.onerror)self.onerror=onerror;\n}";
     }
 
-    async function bundleCode(entryPath, files, { isWorker = false } = {}) {
+    async function bundleCode(entryPath, files, { isWorker = false, importMap = null } = {}) {
       if (!esbuildInit) {
         const tInit = performance.now();
         Logger.log("Initializing esbuild-wasm (v0.28.2)...", "BUNDLE");
@@ -700,6 +700,26 @@
                 const r = FSUtils.normPath(FSUtils.joinPath(a.importer ? FSUtils.getDir(a.importer) : "/workspace", cp));
                 return { path: (FSUtils.findFile(files, r)?.path ?? r) + q, namespace: "vfs" };
               }
+              if (importMap && typeof importMap === "object") {
+                let mapped = Object.hasOwn(importMap, cp) ? importMap[cp] : null;
+                if (!mapped) {
+                  for (const [prefix, target] of Object.entries(importMap)) {
+                    if (prefix.endsWith("/") && cp.startsWith(prefix)) {
+                      mapped = target + cp.slice(prefix.length);
+                      break;
+                    }
+                  }
+                }
+                if (typeof mapped === "string" && mapped) {
+                  if (/^(?:https?:|data:|blob:)/i.test(mapped)) {
+                    resolvedExternals.add(mapped + q);
+                    return { path: mapped + q, external: true };
+                  }
+                  const resolvedMapped = FSUtils.normPath(FSUtils.joinPath("/workspace", mapped));
+                  const mFound = FSUtils.findFile(files, resolvedMapped);
+                  if (mFound) return { path: mFound.path + q, namespace: "vfs" };
+                }
+              }
               if (/^[@~]\//.test(cp)) {
                 const m = FSUtils.findFile(files, FSUtils.joinPath("/workspace/src", cp.slice(2))) ?? FSUtils.findFile(files, FSUtils.joinPath("/workspace", cp.slice(2)));
                 return m ? { path: m.path + q, namespace: "vfs" } : { errors: [{ text: `Cannot resolve alias: ${a.path}` }] };
@@ -729,7 +749,7 @@
               if (params.has("raw")) return { contents: raw, loader: "text" };
               if (params.has("worker") || params.has("sharedworker") || (params.has("url") && FSUtils.isTsOrJs(m.path))) {
                 Logger.log(`Bundling Web Worker module: ${m.path}`, "WORKER");
-                const wCode = JSON.stringify(await bundleCode(m.path, files, { isWorker: true }));
+                const wCode = JSON.stringify(await bundleCode(m.path, files, { isWorker: true, importMap }));
                 return {
                   contents: params.has("url")
                     ? `const c=${wCode},u=URL.createObjectURL(new Blob([c],{type:"application/javascript"}));globalThis.__vfsWorkerCodeMap?.set(u,c);export default u;`
@@ -806,7 +826,8 @@
         } else {
           modules[f.name] = scanAndTransformJs(raw, {
             vfsMetaUrl: `https://vfs.local/${f.name}`,
-            rewriteDynamic: true
+            rewriteDynamic: true,
+            rewriteLiteralDynamic: true
           });
         }
       }
@@ -1190,34 +1211,74 @@
         Logger.log(`Bundling HTML entry: ${target.name}...`, "BUNDLE");
         const doc = new DOMParser().parseFromString(FSUtils.toStr(target.content), "text/html");
         const bundledScripts = [];
+        const pageImportMap = {};
+        for (const im of doc.querySelectorAll('script[type="importmap"]')) {
+          try {
+            const parsed = JSON.parse(im.textContent || "{}");
+            if (parsed && typeof parsed.imports === "object") Object.assign(pageImportMap, parsed.imports);
+          } catch {}
+        }
+
         for (const l of doc.querySelectorAll('link[rel~="stylesheet"][href]')) {
           const href = l.getAttribute("href");
           const res = FSUtils.resolvePath(target.name, href), m = FSUtils.findFile(fileMap, res);
           if (m) {
             const s = doc.createElement("style");
             const cssText = FSUtils.toStr(m.content);
-            s.textContent = cssText.replace(/<\/style>/gi, "<\\/style>");
+            s.textContent = cssText.replace(/<\/(style)/gi, "<\\/$1");
             l.replaceWith(s);
             Logger.log(`Inlined stylesheet: ${href} (${(cssText.length / 1024).toFixed(1)} KB)`, "BUNDLE");
           } else if (!/^(?:https?:|data:|blob:|\/\/)/i.test(href)) {
             Logger.log(`Stylesheet not found in workspace: ${href}`, "WARN");
           }
         }
-        for (const s of doc.querySelectorAll("script[src]")) {
-          const src = s.getAttribute("src");
-          const res = FSUtils.resolvePath(target.name, src), entry = res.startsWith("/") ? res : `/workspace/${res}`;
-          const found = FSUtils.findFile(fileMap, entry);
-          if (found) {
-            bundledScripts.push(found.path.replace(/^\/workspace\//, ""));
-            const inl = doc.createElement("script");
-            inl.type = "module";
-            inl.textContent = (await bundleCode(entry, fileMap)).replace(/<\/script>/gi, "<\\/script>");
-            s.replaceWith(inl);
-            Logger.log(`Bundled & inlined script: ${src}`, "BUNDLE");
-          } else if (!/^(?:https?:|data:|blob:|\/\/)/i.test(src)) {
-            Logger.log(`Script not found in workspace: ${src}`, "WARN");
+
+        let inlineModuleIdx = 0;
+        const baseDir = FSUtils.getDir(target.name);
+        for (const s of [...doc.querySelectorAll("script")]) {
+          if (s.hasAttribute("src")) {
+            const src = s.getAttribute("src");
+            const res = FSUtils.resolvePath(target.name, src), entry = res.startsWith("/") ? res : `/workspace/${res}`;
+            const found = FSUtils.findFile(fileMap, entry);
+            if (found) {
+              bundledScripts.push(found.path.replace(/^\/workspace\//, ""));
+              const inl = doc.createElement("script");
+              inl.type = "module";
+              inl.textContent = (await bundleCode(entry, fileMap, { importMap: pageImportMap })).replace(/<\/(script)/gi, "<\\/$1");
+              s.replaceWith(inl);
+              Logger.log(`Bundled & inlined script: ${src}`, "BUNDLE");
+            } else if (!/^(?:https?:|data:|blob:|\/\/)/i.test(src)) {
+              Logger.log(`Script not found in workspace: ${src}`, "WARN");
+            }
+            continue;
+          }
+
+          const sType = (s.getAttribute("type") || "").trim().toLowerCase();
+          const rawInline = s.textContent || "";
+          if (!rawInline.trim()) continue;
+
+          if (sType === "module") {
+            const virtRel = FSUtils.joinPath(baseDir === "." ? "" : baseDir, `__inline_module_${inlineModuleIdx++}__.js`).replace(/^\/+/, "");
+            const virtMap = {
+              ...fileMap,
+              [virtRel]: rawInline,
+              ["/" + virtRel]: rawInline,
+              ["/workspace/" + virtRel]: rawInline
+            };
+            const bundled = await bundleCode(`/workspace/${virtRel}`, virtMap, { importMap: pageImportMap });
+            s.textContent = bundled.replace(/<\/(script)/gi, "<\\/$1");
+            Logger.log(`Bundled inline module script #${inlineModuleIdx} in ${target.name}`, "BUNDLE");
+          } else if (!sType || /^(?:text|application)\/(?:java|ecma)script$/i.test(sType)) {
+            if (rawInline.includes("import")) {
+              s.textContent = scanAndTransformJs(rawInline, {
+                vfsMetaUrl: `https://vfs.local/${target.name.replace(/^\/+/, "")}`,
+                rewriteDynamic: true,
+                rewriteLiteralDynamic: true
+              }).replace(/<\/(script)/gi, "<\\/$1");
+            }
           }
         }
+
         const [vfsFiles, vfsJsModules] = await Promise.all([
           prepareVfsFiles(projectFiles),
           prepareVfsJsModules(projectFiles, { exclude: bundledScripts })
