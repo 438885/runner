@@ -663,7 +663,7 @@
       return imps.join("\n") + "\nexport default async function __runWorker__(self,globalThis,postMessage,addEventListener,removeEventListener,close){\nlet onmessage=null,onerror=null;\n" + body + "\nif(typeof onmessage==='function'&&!self.onmessage)self.onmessage=onmessage;\nif(typeof onerror==='function'&&!self.onerror)self.onerror=onerror;\n}";
     }
 
-    async function bundleCode(entryPath, files, { isWorker = false, importMap = null } = {}) {
+    async function ensureEsbuild() {
       if (!esbuildInit) {
         const tInit = performance.now();
         Logger.log("Initializing esbuild-wasm (v0.28.2)...", "BUNDLE");
@@ -672,12 +672,17 @@
           .catch((e) => { esbuildInit = null; throw e; });
       }
       await esbuildInit;
+    }
+
+    async function bundleCode(entryPath, files, { isWorker = false, importMap = null, minify = false, bundledOutSet = null } = {}) {
+      await ensureEsbuild();
       const isReact = FSUtils.isReactProj(files);
       const resolvedExternals = new Set();
       const loadedVfsFiles = [];
 
       const res = await esbuild.build({
         entryPoints: [entryPath], bundle: true, write: false, format: "esm", outfile: "bundle.js",
+        minify, keepNames: minify,
         jsx: isReact ? "automatic" : undefined,
         define: { "process.env.NODE_ENV": '"development"', global: "globalThis" },
         plugins: [{
@@ -749,7 +754,7 @@
               if (params.has("raw")) return { contents: raw, loader: "text" };
               if (params.has("worker") || params.has("sharedworker") || (params.has("url") && FSUtils.isTsOrJs(m.path))) {
                 Logger.log(`Bundling Web Worker module: ${m.path}`, "WORKER");
-                const wCode = JSON.stringify(await bundleCode(m.path, files, { isWorker: true, importMap }));
+                const wCode = JSON.stringify(await bundleCode(m.path, files, { isWorker: true, importMap, minify }));
                 return {
                   contents: params.has("url")
                     ? `const c=${wCode},u=URL.createObjectURL(new Blob([c],{type:"application/javascript"}));globalThis.__vfsWorkerCodeMap?.set(u,c);export default u;`
@@ -797,6 +802,9 @@
       if (resolvedExternals.size) {
         Logger.log(`Resolved ${resolvedExternals.size} external CDN module(s): ${[...resolvedExternals].join(", ")}`, "BUNDLE");
       }
+      if (bundledOutSet) {
+        for (const p of loadedVfsFiles) bundledOutSet.add(p);
+      }
       const out = res.outputFiles[0].text;
       Logger.log(
         `Compiled ${loadedVfsFiles.length} VFS module(s) (${loadedVfsFiles.join(", ")}) -> ${(out.length / 1024).toFixed(1)} KB${isReact ? " [JSX/React enabled]" : ""}`,
@@ -805,7 +813,7 @@
       return isWorker ? wrapWorkerEsm(out) : out;
     }
 
-    async function prepareVfsJsModules(projectFiles, { exclude = [], isPyEntry = false } = {}) {
+    async function prepareVfsJsModules(projectFiles, { exclude = [], isPyEntry = false, minify = false } = {}) {
       const excludeSet = new Set(exclude.map((n) => n.replace(/^\/+/, "")));
       const fileMap = FSUtils.toFileMap(projectFiles);
       const modules = {};
@@ -819,16 +827,23 @@
           || /\brequire\s*\(/.test(raw);
         if (needsBundle) {
           try {
-            modules[f.name] = await bundleCode(`/workspace/${f.name}`, fileMap);
+            modules[f.name] = await bundleCode(`/workspace/${f.name}`, fileMap, { minify });
           } catch (e) {
             Logger.log(`Note: could not pre-bundle ${f.name}: ${e?.message || e}`, "WARN");
           }
         } else {
-          modules[f.name] = scanAndTransformJs(raw, {
+          let transformed = scanAndTransformJs(raw, {
             vfsMetaUrl: `https://vfs.local/${f.name}`,
             rewriteDynamic: true,
             rewriteLiteralDynamic: true
           });
+          if (minify) {
+            try {
+              await ensureEsbuild();
+              transformed = (await esbuild.transform(transformed, { loader: "js", minify: true, keepNames: true })).code;
+            } catch {}
+          }
+          modules[f.name] = transformed;
         }
       }
       return modules;
@@ -853,8 +868,7 @@
     }
 
     function createSandboxHtml(codeOrHtml, isHtmlEntry = false, isReactProject = true, vfsPayload = null) {
-      const hasVfsFiles = Boolean(vfsPayload?.files);
-      const vfsFilesJson = hasVfsFiles ? FSUtils.safeJson(vfsPayload.files) : "";
+      const vfsFilesJson = vfsPayload ? FSUtils.safeJson(vfsPayload.files || {}) : "{}";
       const vfsJsJson = vfsPayload ? FSUtils.safeJson(vfsPayload.jsModules || {}) : "{}";
 
       const harness = `<script>(() => {
@@ -1000,9 +1014,9 @@
         URL.createObjectURL = (o) => { const u = origURL(o); if (o instanceof Blob) window.__vfsBlobMap.set(u, o); return u; };
 
         ${VFS_BRIDGE_SCRIPT}
-        ${hasVfsFiles ? `const __initVfsFiles = ${vfsFilesJson};
-        for (const [k, v] of Object.entries(__initVfsFiles)) __vfsFiles.set(k, v);` : ""}
+        const __initVfsFiles = ${vfsFilesJson};
         const __initVfsJs = ${vfsJsJson};
+        for (const [k, v] of Object.entries(__initVfsFiles)) __vfsFiles.set(k, v);
         for (const [k, code] of Object.entries(__initVfsJs)) {
           __vfsJsUrls.set(k, origURL(new Blob([code], { type: "application/javascript" })));
         }
@@ -1206,12 +1220,14 @@
 <\/script></body></html>`;
     }
 
-    async function buildStandalone(target, projectFiles, { isExport = false } = {}) {
+    async function buildStandalone(target, projectFiles, { minify = false } = {}) {
       const fileMap = FSUtils.toFileMap(projectFiles), isReact = FSUtils.isReactProj(fileMap), t0 = performance.now();
       if (FSUtils.isHtml(target.name)) {
         Logger.log(`Bundling HTML entry: ${target.name}...`, "BUNDLE");
         const doc = new DOMParser().parseFromString(FSUtils.toStr(target.content), "text/html");
         const bundledScripts = [];
+        const bundledVfsSet = new Set([target.name.replace(/^\/+/, "")]);
+        const compiledOutputs = [];
         const pageImportMap = {};
         for (const im of doc.querySelectorAll('script[type="importmap"]')) {
           try {
@@ -1224,8 +1240,15 @@
           const href = l.getAttribute("href");
           const res = FSUtils.resolvePath(target.name, href), m = FSUtils.findFile(fileMap, res);
           if (m) {
+            bundledVfsSet.add(m.path.replace(/^\/workspace\//, ""));
             const s = doc.createElement("style");
-            const cssText = FSUtils.toStr(m.content);
+            let cssText = FSUtils.toStr(m.content);
+            if (minify) {
+              try {
+                await ensureEsbuild();
+                cssText = (await esbuild.transform(cssText, { loader: "css", minify: true })).code;
+              } catch {}
+            }
             s.textContent = cssText.replace(/<\/(style)/gi, "<\\/$1");
             l.replaceWith(s);
             Logger.log(`Inlined stylesheet: ${href} (${(cssText.length / 1024).toFixed(1)} KB)`, "BUNDLE");
@@ -1245,7 +1268,9 @@
               bundledScripts.push(found.path.replace(/^\/workspace\//, ""));
               const inl = doc.createElement("script");
               inl.type = "module";
-              inl.textContent = (await bundleCode(entry, fileMap, { importMap: pageImportMap })).replace(/<\/(script)/gi, "<\\/$1");
+              const bundled = await bundleCode(entry, fileMap, { importMap: pageImportMap, minify, bundledOutSet: bundledVfsSet });
+              compiledOutputs.push(bundled);
+              inl.textContent = bundled.replace(/<\/(script)/gi, "<\\/$1");
               s.replaceWith(inl);
               Logger.log(`Bundled & inlined script: ${src}`, "BUNDLE");
             } else if (!/^(?:https?:|data:|blob:|\/\/)/i.test(src)) {
@@ -1266,23 +1291,32 @@
               ["/" + virtRel]: rawInline,
               ["/workspace/" + virtRel]: rawInline
             };
-            const bundled = await bundleCode(`/workspace/${virtRel}`, virtMap, { importMap: pageImportMap });
+            const bundled = await bundleCode(`/workspace/${virtRel}`, virtMap, { importMap: pageImportMap, minify, bundledOutSet: bundledVfsSet });
+            compiledOutputs.push(bundled);
             s.textContent = bundled.replace(/<\/(script)/gi, "<\\/$1");
             Logger.log(`Bundled inline module script #${inlineModuleIdx} in ${target.name}`, "BUNDLE");
           } else if (!sType || /^(?:text|application)\/(?:java|ecma)script$/i.test(sType)) {
-            if (rawInline.includes("import")) {
-              s.textContent = scanAndTransformJs(rawInline, {
+            if (rawInline.includes("import") || rawInline.includes("eval")) {
+              const transformed = scanAndTransformJs(rawInline, {
                 vfsMetaUrl: `https://vfs.local/${target.name.replace(/^\/+/, "")}`,
                 rewriteDynamic: true,
                 rewriteLiteralDynamic: true
-              }).replace(/<\/(script)/gi, "<\\/$1");
+              });
+              compiledOutputs.push(transformed);
+              s.textContent = transformed.replace(/<\/(script)/gi, "<\\/$1");
             }
           }
         }
 
+        const needsVfsJs = compiledOutputs.some((c) => /\b__vfsImport\s*\(|\beval\s*\(/.test(c));
+        const unbundledAssetFiles = projectFiles.filter((f) => {
+          const norm = f.name.replace(/^\/+/, "");
+          if (!bundledVfsSet.has(norm)) return true;
+          return !FSUtils.isTsOrJs(norm) && !FSUtils.isHtml(norm) && !/\.css$/i.test(norm);
+        });
         const [vfsFiles, vfsJsModules] = await Promise.all([
-          isExport ? null : prepareVfsFiles(projectFiles),
-          prepareVfsJsModules(projectFiles, { exclude: bundledScripts })
+          unbundledAssetFiles.length ? prepareVfsFiles(unbundledAssetFiles) : Promise.resolve({}),
+          needsVfsJs ? prepareVfsJsModules(projectFiles, { exclude: bundledScripts, minify }) : Promise.resolve({})
         ]);
         Logger.log(`Finished bundling HTML ${target.name} in ${(performance.now() - t0).toFixed(0)}ms`, "PERF");
         return createSandboxHtml("<!DOCTYPE html>\n" + doc.documentElement.outerHTML, true, isReact, {
@@ -1292,14 +1326,23 @@
       }
       Logger.log(`Bundling TS/JS entry: ${target.name}...`, "BUNDLE");
       const entryNorm = target.name.replaceAll("\\", "/").replace(/^\/+/, "");
-      const js = await bundleCode(`/workspace/${entryNorm}`, fileMap);
+      const bundledVfsSet = new Set();
+      const js = await bundleCode(`/workspace/${entryNorm}`, fileMap, { minify, bundledOutSet: bundledVfsSet });
       let vfsPayload = null;
       if (projectFiles.length > 1) {
+        const needsVfsJs = /\b__vfsImport\s*\(|\beval\s*\(/.test(js);
+        const unbundledAssetFiles = projectFiles.filter((f) => {
+          const norm = f.name.replace(/^\/+/, "");
+          if (!bundledVfsSet.has(norm)) return true;
+          return !FSUtils.isTsOrJs(norm) && !FSUtils.isHtml(norm) && !/\.css$/i.test(norm);
+        });
         const [vfsFiles, vfsJsModules] = await Promise.all([
-          isExport ? null : prepareVfsFiles(projectFiles),
-          prepareVfsJsModules(projectFiles, { exclude: [entryNorm] })
+          unbundledAssetFiles.length ? prepareVfsFiles(unbundledAssetFiles) : Promise.resolve({}),
+          needsVfsJs ? prepareVfsJsModules(projectFiles, { exclude: [entryNorm], minify }) : Promise.resolve({})
         ]);
-        vfsPayload = { files: vfsFiles, jsModules: vfsJsModules };
+        if (Object.keys(vfsFiles).length || Object.keys(vfsJsModules).length) {
+          vfsPayload = { files: vfsFiles, jsModules: vfsJsModules };
+        }
       }
       Logger.log(`Finished bundling ${target.name} in ${(performance.now() - t0).toFixed(0)}ms`, "PERF");
       return createSandboxHtml(js, false, isReact, vfsPayload);
@@ -1309,387 +1352,6 @@
       VFS_BRIDGE_SCRIPT, bundleCode, createSandboxHtml, buildStandalone,
       prepareVfsJsModules, prepareVfsFiles
     };
-  })();
-//#endregion
-
-// @anchor: replace //#region 8: UIControllerAndAppBootstrap
-//#region 8: UIControllerAndAppBootstrap
-  (() => {
-    let projectFiles = [], builtinProjects = [], activeBuiltinId = "";
-    let isRunning = false, pyExecuting = false, activeRuntime = null, busy = false;
-    let currentRunId = 0, activePyRunPromise = null;
-
-    const getByteSize = (c) => (typeof c === "string" ? new TextEncoder().encode(c).byteLength : (c?.byteLength || 0));
-
-    const findDefaultEntry = (files, preferred = "") => {
-      if (preferred && files.some((f) => f.name === preferred)) return preferred;
-      const cands = ["index.html", "main.py", "index.tsx", "app.tsx", "main.tsx", "app.py", "index.py", "run.py", "index.ts", "main.ts", "index.js", "main.js"];
-      for (const c of cands) {
-        const rootMatch = files.find((x) => x.name.toLowerCase() === c);
-        if (rootMatch) return rootMatch.name;
-      }
-      for (const c of cands) {
-        const f = files.find((x) => x.name.split("/").at(-1)?.toLowerCase() === c);
-        if (f) return f.name;
-      }
-      return (files.find((f) => FSUtils.isPy(f.name) || FSUtils.isTsOrJs(f.name) || FSUtils.isHtml(f.name)) ?? files[0])?.name || "";
-    };
-
-    const getSelectedEntryName = () => {
-      const val = DOM.entrySelect.value || "";
-      if (val.startsWith("file:")) return val.slice(5);
-      return findDefaultEntry(projectFiles);
-    };
-
-    const syncUnifiedSelectors = (selectedEntry = "") => {
-      const groups = [];
-      if (projectFiles.length) {
-        const opts = projectFiles
-          .map((f) => `<option value="file:${f.name}">[${FSUtils.detectLangLabel(f.name)}] ${f.name}</option>`)
-          .join("");
-        groups.push(`<optgroup label="📂 Current Project Files">${opts}</optgroup>`);
-      }
-      if (builtinProjects.length) {
-        const opts = builtinProjects
-          .map((p) => `<option value="builtin:${p.id}">[${p.lang}] ${p.name}</option>`)
-          .join("");
-        groups.push(`<optgroup label="📦 Built-in Projects (Folder & URLs)">${opts}</optgroup>`);
-      }
-
-      const combinedHtml = groups.join("") || "<option value=''>No projects available</option>";
-      DOM.entrySelect.innerHTML = combinedHtml;
-      DOM.builtinSelect.innerHTML = combinedHtml;
-
-      const targetVal = selectedEntry && projectFiles.some((f) => f.name === selectedEntry)
-        ? `file:${selectedEntry}`
-        : activeBuiltinId
-          ? `builtin:${activeBuiltinId}`
-          : projectFiles.length
-            ? `file:${findDefaultEntry(projectFiles)}`
-            : builtinProjects.length
-              ? `builtin:${builtinProjects[0].id}`
-              : "";
-
-      if (targetVal) {
-        DOM.entrySelect.value = targetVal;
-        DOM.builtinSelect.value = targetVal;
-      }
-    };
-
-    const updateUI = (isBusy = busy) => {
-      busy = isBusy;
-      const hasAny = projectFiles.length > 0 || builtinProjects.length > 0;
-      DOM.fileInput.disabled = DOM.folderInput.disabled = false;
-      DOM.builtinSelect.disabled = busy || !hasAny;
-      DOM.loadBuiltinBtn.disabled = busy || !hasAny;
-      DOM.refreshBuiltinBtn.disabled = busy;
-      DOM.entrySelect.disabled = busy || !hasAny;
-      DOM.runBtn.disabled = busy || !hasAny;
-      DOM.downloadBtn.disabled = busy || projectFiles.length === 0;
-      DOM.stopBtn.disabled = !isRunning;
-    };
-
-    const expandViewport = () => {
-      DOM.runnerViewport.classList.remove("hidden");
-      DOM.runnerViewport.classList.add("flex");
-      DOM.mainDashboard.classList.add("hidden");
-      DOM.viewActiveBtn.classList.remove("hidden");
-    };
-
-    const collapseViewport = () => {
-      DOM.runnerViewport.classList.add("hidden");
-      DOM.runnerViewport.classList.remove("flex");
-      DOM.mainDashboard.classList.remove("hidden");
-    };
-
-    async function stopExecution(silent = false) {
-      currentRunId++;
-      const wasRunning = isRunning || pyExecuting || activeRuntime !== null;
-      const prevRuntime = activeRuntime;
-
-      DOM.resetSandbox();
-
-      if (PythonRuntime.interruptView) PythonRuntime.interruptView[0] = 2;
-      try { await PythonRuntime.pyApi?.stop(); } catch {}
-
-      if (!silent && wasRunning) {
-        Logger.log(`Execution stopped (runtime: ${prevRuntime === "py" ? "Python/Pyodide" : "TypeScript/JS Sandbox"}).`, "RUNTIME");
-      }
-
-      if (pyExecuting && activePyRunPromise) {
-        const stoppedCleanly = await Promise.race([
-          activePyRunPromise.then(() => true, () => true),
-          new Promise((res) => setTimeout(() => res(false), 300))
-        ]);
-        if (!stoppedCleanly) {
-          Logger.log("Python runner did not yield within 300ms; hard-resetting Pyodide iframe...", "WARN");
-          try { await PythonRuntime.initIframeRuntime(updateUI); } catch {}
-        }
-      }
-
-      isRunning = false;
-      pyExecuting = false;
-      activeRuntime = null;
-      activePyRunPromise = null;
-      Logger.flush();
-      updateUI(false);
-    }
-
-    async function exportEntry(target) {
-      updateUI(true);
-      try {
-        const triggerDownload = (html, fileName) => {
-          const a = Object.assign(document.createElement("a"), {
-            href: URL.createObjectURL(new Blob([html], { type: "text/html" })),
-            download: fileName,
-            style: "display:none"
-          });
-          document.body.appendChild(a);
-          a.click();
-          setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 1000);
-          Logger.log(`Exported ${fileName} (${(html.length / 1024).toFixed(1)} KB)`, "EXPORT");
-        };
-
-        if (FSUtils.isPy(target.name)) {
-          Logger.log(`Exporting standalone Python HTML for ${target.name}...`, "EXPORT");
-          const [preparedFiles, vfsJsModules] = await Promise.all([
-            PythonRuntime.prepareFilesForStandalone(projectFiles),
-            Bundler.prepareVfsJsModules(projectFiles, { isPyEntry: true })
-          ]);
-          const html = PythonRuntime.generateStandaloneHtml(target.name, preparedFiles, vfsJsModules);
-          const fileName = `${target.name.split("/").pop().replace(/\.[^.]+$/, "") || "py_app"}.standalone.html`;
-          triggerDownload(html, fileName);
-        } else {
-          Logger.log(`Exporting standalone JS/TS HTML bundle for ${target.name}...`, "EXPORT");
-          const html = await Bundler.buildStandalone(target, projectFiles, { isExport: true });
-          const fileName = `${target.name.split("/").pop().replace(/\.[^.]+$/, "") || "bundle"}.standalone.html`;
-          triggerDownload(html, fileName);
-        }
-      } catch (e) {
-        Logger.log(`Export Error: ${e?.stack || e?.message || e}`, "ERR");
-        DOM.logsDrawer.classList.remove("translate-y-full");
-      } finally {
-        updateUI(false);
-      }
-    }
-
-    async function execEntry(download = false, explicitEntryName = "") {
-      const entryName = explicitEntryName || getSelectedEntryName();
-      let target = projectFiles.find((f) => f.name === entryName) || projectFiles[0];
-      if (!target) return;
-      if (download) {
-        if (!FSUtils.isRunnable(target.name)) {
-          const fallbackEntry = findDefaultEntry(projectFiles);
-          target = projectFiles.find((f) => f.name === fallbackEntry) || target;
-        }
-        return exportEntry(target);
-      }
-
-      await stopExecution(true);
-      const runId = ++currentRunId;
-      syncUnifiedSelectors(target.name);
-      expandViewport();
-
-      const langLabel = FSUtils.detectLangLabel(target.name);
-      const sizeKb = (getByteSize(target.content) / 1024).toFixed(2);
-
-      if (FSUtils.isPy(target.name)) {
-        if (PythonRuntime.interruptView) PythonRuntime.interruptView[0] = 0;
-        isRunning = true;
-        pyExecuting = true;
-        activeRuntime = "py";
-        updateUI(false);
-        DOM.sandbox.classList.add("hidden");
-        DOM.canvasContainer.classList.remove("hidden");
-        PythonRuntime.iframe?.contentWindow?.focus();
-
-        const runTask = (async () => {
-          try {
-            const [_, vfsJsModules] = await Promise.all([
-              PythonRuntime.iframeReadyPromise,
-              Bundler.prepareVfsJsModules(projectFiles, { isPyEntry: true })
-            ]);
-            if (runId !== currentRunId) return;
-            Logger.log(`Starting [${langLabel}] ${target.name} (${sizeKb} KB, ${projectFiles.length} workspace file(s))...`, "RUNTIME");
-            const t0 = performance.now();
-            await PythonRuntime.pyApi.sync(projectFiles.map((f) => ({ name: f.name, content: f.content })), vfsJsModules);
-            if (runId !== currentRunId) return;
-            await PythonRuntime.pyApi.runFile(target.name);
-            if (runId !== currentRunId) return;
-            Logger.log(`Python script ${target.name} finished in ${(performance.now() - t0).toFixed(0)}ms`, "PERF");
-          } catch (err) {
-            if (runId !== currentRunId) return;
-            Logger.log(`Python Runtime Error: ${err?.stack || err?.message || err}`, "PY_ERR");
-            DOM.logsDrawer.classList.remove("translate-y-full");
-            isRunning = false;
-            activeRuntime = null;
-          } finally {
-            if (runId === currentRunId) {
-              pyExecuting = false;
-              activePyRunPromise = null;
-              Logger.flush();
-              updateUI(false);
-            }
-          }
-        })();
-
-        activePyRunPromise = runTask;
-        await runTask;
-      } else {
-        isRunning = true;
-        activeRuntime = "js";
-        updateUI(true);
-        try {
-          Logger.log(`Starting [${langLabel}] ${target.name} (${sizeKb} KB, ${projectFiles.length} workspace file(s))...`, "RUNTIME");
-          const html = await Bundler.buildStandalone(target, projectFiles);
-          if (runId !== currentRunId) return;
-          DOM.canvasContainer.classList.add("hidden");
-          const sandbox = DOM.resetSandbox();
-          sandbox.classList.remove("hidden");
-          sandbox.srcdoc = html;
-          Logger.log(`Mounted sandbox iframe (${(html.length / 1024).toFixed(1)} KB srcdoc)`, "RUNTIME");
-        } catch (e) {
-          if (runId !== currentRunId) return;
-          Logger.log(`Build Error: ${e?.stack || e?.message || e}`, "ERR");
-          DOM.logsDrawer.classList.remove("translate-y-full");
-          isRunning = false;
-          activeRuntime = null;
-        } finally {
-          if (runId === currentRunId) updateUI(false);
-        }
-      }
-    }
-
-    async function handleSelectionActivation(rawVal) {
-      if (!rawVal) return;
-      if (rawVal.startsWith("file:")) {
-        const fileName = rawVal.slice(5);
-        await execEntry(false, fileName);
-        return;
-      }
-      if (rawVal.startsWith("builtin:")) {
-        const id = rawVal.slice(8);
-        const proj = builtinProjects.find((p) => p.id === id);
-        if (!proj) return;
-        await stopExecution(true);
-        const loadId = ++currentRunId;
-        Logger.clear();
-        Logger.log(`Loading built-in project: [${proj.lang}] ${proj.name}...`, "PROJECT");
-        updateUI(true);
-        try {
-          const t0 = performance.now();
-          const files = await Archive.loadProjectFiles(proj);
-          if (loadId !== currentRunId) return;
-          if (!files.length) throw new Error("No runnable files found in project.");
-          projectFiles = files;
-          activeBuiltinId = proj.id;
-          const totalBytes = projectFiles.reduce((acc, f) => acc + getByteSize(f.content), 0);
-          Logger.log(
-            `Loaded ${projectFiles.length} file(s) (${(totalBytes / 1024).toFixed(2)} KB) in ${(performance.now() - t0).toFixed(0)}ms: ${projectFiles.map((f) => f.name).join(", ")}`,
-            "PROJECT"
-          );
-          const entry = findDefaultEntry(projectFiles, proj.entry);
-          syncUnifiedSelectors(entry);
-          updateUI(false);
-          await execEntry(false, entry);
-        } catch (e) {
-          if (loadId !== currentRunId) return;
-          Logger.log(`Load error: ${e?.stack || e?.message || e}`, "ERR");
-          DOM.logsDrawer.classList.remove("translate-y-full");
-          updateUI(false);
-        }
-      }
-    }
-
-    async function handleUpload(fileList) {
-      const rawFiles = [...(fileList || [])];
-      if (!rawFiles.length) return;
-      await stopExecution(true);
-      const uploadId = ++currentRunId;
-      Logger.clear();
-      Logger.log(`Processing ${rawFiles.length} uploaded item(s)...`, "UPLOAD");
-      updateUI(true);
-      try {
-        const t0 = performance.now();
-        const parsed = await Archive.parseUploadedFiles(rawFiles);
-        if (uploadId !== currentRunId) return;
-        projectFiles = parsed;
-        activeBuiltinId = "";
-        if (!projectFiles.length) {
-          syncUnifiedSelectors();
-          return updateUI(false);
-        }
-        const totalBytes = projectFiles.reduce((acc, f) => acc + getByteSize(f.content), 0);
-        const defaultEntry = findDefaultEntry(projectFiles);
-        syncUnifiedSelectors(defaultEntry);
-        updateUI(false);
-        Logger.log(
-          `Extracted ${projectFiles.length} workspace file(s) (${(totalBytes / 1024).toFixed(1)} KB) in ${(performance.now() - t0).toFixed(0)}ms: ${projectFiles.map((f) => f.name).join(", ")}`,
-          "UPLOAD"
-        );
-        await execEntry(false, defaultEntry);
-      } catch (e) {
-        if (uploadId !== currentRunId) return;
-        Logger.log(`Upload error: ${e?.stack || e?.message || e}`, "ERR");
-        DOM.logsDrawer.classList.remove("translate-y-full");
-        updateUI(false);
-      }
-    }
-
-    async function refreshBuiltinList() {
-      updateUI(true);
-      try {
-        const t0 = performance.now();
-        builtinProjects = await Archive.discoverBuiltins();
-        syncUnifiedSelectors(projectFiles.length ? getSelectedEntryName() : "");
-        Logger.log(
-          `Discovered ${builtinProjects.length} built-in project(s) in ${(performance.now() - t0).toFixed(0)}ms: ${builtinProjects.map((p) => `[${p.lang}] ${p.name}`).join(", ")}`,
-          "SYS"
-        );
-      } catch (e) {
-        Logger.log(`Failed scanning built-in projects: ${e.message || e}`, "ERR");
-      } finally {
-        updateUI(false);
-      }
-    }
-
-    DOM.backBtn.onclick = collapseViewport;
-    DOM.viewActiveBtn.onclick = expandViewport;
-    DOM.fullscreenBtn.onclick = async () => {
-      if (!document.fullscreenElement) await DOM.runnerViewport.requestFullscreen?.();
-      else await document.exitFullscreen?.();
-    };
-    document.addEventListener("fullscreenchange", () => {
-      const isFs = Boolean(document.fullscreenElement);
-      DOM.fullscreenBtn.textContent = isFs ? "⤓ Exit Fullscreen" : "⛶ Fullscreen";
-      Logger.log(`Viewport fullscreen ${isFs ? "enabled" : "exited"}`, "UI");
-    });
-
-    DOM.toggleLogsBtn.onclick = () => DOM.logsDrawer.classList.toggle("translate-y-full");
-    DOM.closeLogsBtn.onclick = () => DOM.logsDrawer.classList.add("translate-y-full");
-    DOM.clearBtn.onclick = () => { Logger.clear(); PythonRuntime.pyApi?.clearOverlay(); };
-
-    DOM.fileInput.onchange = DOM.folderInput.onchange = async (e) => {
-      const files = [...(e.target.files || [])];
-      e.target.value = "";
-      await handleUpload(files);
-    };
-
-    DOM.builtinSelect.onchange = () => handleSelectionActivation(DOM.builtinSelect.value);
-    DOM.loadBuiltinBtn.onclick = () => handleSelectionActivation(DOM.builtinSelect.value);
-    DOM.refreshBuiltinBtn.onclick = () => refreshBuiltinList();
-
-    DOM.entrySelect.onchange = () => handleSelectionActivation(DOM.entrySelect.value);
-    DOM.runBtn.onclick = () => handleSelectionActivation(DOM.entrySelect.value);
-    DOM.stopBtn.onclick = () => stopExecution(false);
-    DOM.downloadBtn.onclick = () => execEntry(true);
-
-    Logger.log(
-      `Host environment ready (crossOriginIsolated=${Boolean(window.crossOriginIsolated)}, SharedArrayBuffer=${typeof SharedArrayBuffer !== "undefined"}, cores=${navigator.hardwareConcurrency || "n/a"})`,
-      "ENV"
-    );
-    PythonRuntime.initIframeRuntime().catch(() => {});
-    refreshBuiltinList();
   })();
   //#endregion
 
